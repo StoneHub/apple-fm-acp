@@ -1,0 +1,131 @@
+import ACPCore
+import Foundation
+
+// apple-fm-acp: an Agent Client Protocol agent over stdio, backed by Apple's on-device Foundation Model.
+
+let agentVersion = "0.1.0"
+
+if CommandLine.arguments.contains("--version") {
+    print("apple-fm-acp \(agentVersion)")
+    exit(0)
+}
+if CommandLine.arguments.contains("--availability") {
+    // A quick check from a terminal; not part of the protocol.
+    print(ModelAvailability.problem() ?? "available")
+    exit(0)
+}
+
+signal(SIGPIPE, SIG_IGN)
+
+final class Sessions: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sessions: [String: ChatSession] = [:]
+    func get(_ id: String) -> ChatSession? { lock.lock(); defer { lock.unlock() }; return sessions[id] }
+    func set(_ id: String, _ session: ChatSession) { lock.lock(); sessions[id] = session; lock.unlock() }
+}
+
+let writer = StdoutWriter()
+let sessions = Sessions()
+
+/// Text the model sees for a prompt. Text blocks pass through; file references become a path it can read with tools.
+func promptText(_ blocks: [JSONValue]) -> String {
+    blocks.compactMap { block -> String? in
+        switch block["type"]?.stringValue {
+        case "text":
+            return block["text"]?.stringValue
+        case "resource_link":
+            guard let uri = block["uri"]?.stringValue else { return nil }
+            return "[Attached file: \(URL(string: uri)?.path ?? uri)]"
+        case "resource":
+            let resource = block["resource"]
+            let uri = resource?["uri"]?.stringValue ?? "attachment"
+            guard let text = resource?["text"]?.stringValue else { return "[Attached file: \(uri)]" }
+            return "[Attached file: \(uri)]\n\(text.prefix(3_000))"
+        default:
+            return nil
+        }
+    }.joined(separator: "\n")
+}
+
+func openSession(id: String, params: JSONValue, restored: Bool) throws -> ChatSession {
+    guard let cwd = params["cwd"]?.stringValue else { throw AgentError("cwd is required", code: JSONRPC.invalidParams) }
+    if let problem = ModelAvailability.problem() { throw AgentError(problem) }
+    let workspace: Workspace
+    do { workspace = try Workspace(root: cwd) } catch {
+        throw AgentError("Working directory not found: \(cwd)", code: JSONRPC.invalidParams)
+    }
+    let session = ChatSession(id: id, workspace: workspace, writer: writer, restored: restored)
+    sessions.set(id, session)
+    return session
+}
+
+func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
+    do {
+        switch method {
+        case "initialize":
+            // T3 Code offers ACP v2 and falls back to v1 when the reply has the v1 shape (no `info` key).
+            // This agent speaks v1: `session/prompt` answers with the stop reason when the turn ends.
+            writer.send(JSONRPC.result(id: id, [
+                "protocolVersion": 1,
+                "agentInfo": ["name": "apple-fm-acp", "title": "Apple Intelligence (on-device)", "version": .string(agentVersion)],
+                "agentCapabilities": [
+                    "loadSession": true,
+                    "promptCapabilities": ["image": false, "audio": false, "embeddedContext": false],
+                    "mcpCapabilities": ["http": false, "sse": false]
+                ],
+                "authMethods": []
+            ]))
+        case "authenticate":
+            writer.send(JSONRPC.result(id: id, [:]))
+        case "session/new":
+            let session = try openSession(id: "fm-" + UUID().uuidString.lowercased(), params: params, restored: false)
+            log("session \(session.id) started in \(session.workspace.root)")
+            writer.send(JSONRPC.result(id: id, ["sessionId": .string(session.id)]))
+        case "session/load":
+            // Nothing is persisted, so a loaded session keeps its id but starts with an empty model memory.
+            guard let sessionId = params["sessionId"]?.stringValue else { throw AgentError("sessionId is required", code: JSONRPC.invalidParams) }
+            if sessions.get(sessionId) == nil { _ = try openSession(id: sessionId, params: params, restored: true) }
+            writer.send(JSONRPC.result(id: id, [:]))
+        case "session/prompt":
+            guard let sessionId = params["sessionId"]?.stringValue, let session = sessions.get(sessionId) else {
+                throw AgentError("Unknown session", code: JSONRPC.invalidParams)
+            }
+            let text = promptText(params["prompt"]?.arrayValue ?? [])
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw AgentError("The prompt has no text. The on-device model only takes text.", code: JSONRPC.invalidParams)
+            }
+            let stopReason = try await session.prompt(text)
+            writer.send(JSONRPC.result(id: id, ["stopReason": .string(stopReason)]))
+        default:
+            writer.send(JSONRPC.error(id: id, code: JSONRPC.methodNotFound, message: "Method not found: \(method)"))
+        }
+    } catch let error as AgentError {
+        writer.send(JSONRPC.error(id: id, code: error.code, message: error.message))
+    } catch {
+        writer.send(JSONRPC.error(id: id, code: JSONRPC.internalError, message: "Internal error"))
+    }
+}
+
+log("\(agentVersion) ready; model: \(ModelAvailability.problem() ?? "available")")
+
+for try await line in FileHandle.standardInput.bytes.lines {
+    guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+    switch try? JSONRPC.parse(line: line) {
+    case .request(let id, let method, let params):
+        if method == "session/prompt" {
+            // A prompt runs for seconds; keep reading so `session/cancel` can arrive meanwhile.
+            Task { await handleRequest(id: id, method: method, params: params) }
+        } else {
+            await handleRequest(id: id, method: method, params: params)
+        }
+    case .notification(let method, let params):
+        if method == "session/cancel", let sessionId = params["sessionId"]?.stringValue {
+            await sessions.get(sessionId)?.cancel()
+        }
+    case .response:
+        // Replies to agent-to-client requests. None are sent in v1; `session/request_permission` will use this.
+        break
+    case nil:
+        writer.send(JSONRPC.error(id: .null, code: JSONRPC.parseError, message: "Parse error"))
+    }
+}
