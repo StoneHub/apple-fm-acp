@@ -1,106 +1,138 @@
 # apple-fm-acp
 
-An [Agent Client Protocol](https://agentclientprotocol.com) agent that wraps Apple's on-device Foundation Model
-(Apple Intelligence). It speaks JSON-RPC over stdio, so an ACP client such as T3 Code can use the Mac's built-in
-model as an offline, free assistant. No server, no network, no account.
+An [Agent Client Protocol](https://agentclientprotocol.com) agent backed by Apple's on-device Foundation Model
+(Apple Intelligence). An ACP client such as T3 Code starts it as a child process and talks to it over
+stdin/stdout, so the Mac's built-in model works as an offline, free assistant. No server, no background
+process, no network, no account.
+
+The design and the reasons for it are in [docs/PLAN.md](docs/PLAN.md).
 
 ## What it is good for
 
-Short, single-step, read-only questions about the project you have open:
+Short, read-only questions about the project you have open:
 
-- "Which file defines `AppleFMClient`?"
-- "Summarize `Sources/AppleFM/AppleFM.swift`."
-- "Where is the retry limit set?"
+- "Where is `AppleFMClient` defined?"
+- "How often does TailOps refresh Fleet health?"
+- "Which script builds a release, according to the README?"
 
-The model can call three read-only tools, each confined to the session's working directory:
+It is not a coding agent. It cannot edit files, run commands or reach the network (phase 2 and 3 in the plan).
+
+## How a question is answered
+
+The on-device model has an 8,192-token window and weak judgment: left alone it stops early and trusts the first
+hit. So the loop lives in the harness, and the model is asked small, separate questions:
+
+1. The harness looks the question up itself: lines that hold its rarer words, most telling first.
+2. The model picks one step at a time (`search`, `read_file`, `list_dir`, or `answer`), at most 8 per question.
+   Each is shown in the client as a tool call with its result.
+3. Before a thin answer is accepted the harness opens the best hit, or the README and docs when nothing was found.
+4. The model writes the answer from the collected findings, streamed.
+
+A file too large to show whole is read by chunked extraction: about 1,500 tokens at a time, each chunk in its
+own tool-less model call that returns the lines relevant to the question. Every returned line is checked against
+the file, so the digest holds only text that is really there.
 
 | Tool | What it does | Limits |
 | --- | --- | --- |
-| `grep` | Literal text search. Likely definitions are listed first, source before tests. | 20 matches; skips `.git`, `node_modules`, `.build`, `build`, `.swiftpm`, `DerivedData`, symlinks, binaries and files over 1 MB |
-| `read_file` | Reads a line range with line numbers. | 120 lines and about 2,000 characters per call |
-| `list_dir` | Lists one directory. | 80 entries |
+| `search` | Exact text, then ignoring case, then lines with the query's rarer words. Likely definitions first, tests last. | 20 hits; skips `.git`, `node_modules`, build folders, symlinks, binaries, files over 1 MB |
+| `read_file` | From a line: numbered lines. Whole file: as is if it fits, otherwise a digest by chunked extraction. | About 1,200 tokens per result; 12 chunks per file |
+| `list_dir` | Lists one folder. | 80 entries |
 
-Each call shows up in the client as a tool call with its result.
+## Safety
+
+- **Confined.** Paths are resolved with `realpath` and must stay inside the session's working directory,
+  including through `..` and symlinks.
+- **Secrets are refused by name** in both `read_file` and `search`: `.env` files, private keys (`*.pem`, `*.key`,
+  `id_rsa`...), `.npmrc`, `.netrc`, anything under `.git`, `.ssh`, `.aws`, and data files named like
+  `credentials`, `secrets` or `token`. A wrongly refused file costs one answer; that trade is intended.
+- **Read-only.** No writes, no commands, no network.
+- **Quiet logs.** stderr gets short diagnostics only: never prompts, replies, file contents, the working
+  directory, or `session/new` params. `APPLE_FM_ACP_DEBUG=1` adds step names, token counts and full model errors.
+- **Model limits become a plain reply**, not an error: context overflow, guardrail refusals, an unavailable model.
 
 ## Limits
 
-- **One small model.** `SystemLanguageModel.default` is the only on-device model and its context window is 8,192
-  tokens for the whole conversation: instructions, tool results, and replies. It answers a focused question
-  well and loses the thread on multi-step work. It is not a coding agent.
-- **Read-only.** It cannot edit files, run commands, or reach the network. Paths outside the working directory
-  are refused, including through `..` and symlinks.
-- **Budget per question:** 5 tool calls and about 6,000 characters of tool output. Prompts are cut at 6,000
-  characters. Replies are capped at 1,200 tokens.
-- **Context resets.** When the window is nearly full the agent starts a fresh model session seeded with a short
-  recap of the last few turns and says so in the reply. Details older than the recap are gone.
-- **No memory across restarts.** `session/load` is accepted so a client can reopen a thread, but the model
-  starts empty and the first reply says so.
-- **Text only.** Images and audio are not accepted. MCP servers passed by the client are ignored.
-- **It can still be wrong.** The model sometimes answers without checking, or misreads a tool result.
+- One small model: `SystemLanguageModel.default`, 8,192 tokens. Expect about 10 seconds per question.
+- Between questions it remembers only a short recap of the last three turns. Nothing survives a restart;
+  `session/load` is accepted so a client can reopen a thread, and the first reply says the context is gone.
+- Text only. MCP servers passed by the client are ignored for now.
+- It can still be wrong. When an answer names a file that appears in nothing it read, it says so.
 
 ## Requirements
 
-macOS 27 on Apple silicon with Apple Intelligence turned on, and Xcode 27 (Swift 6) to build. No package
-dependencies; nothing is downloaded.
+macOS 27 on Apple silicon with Apple Intelligence turned on, and Xcode 27 to build. No package dependencies.
 
 ## Build, test, install
 
 ```sh
 swift build -c release
-swift test                                   # JSON-RPC framing, path confinement, the file tools
-python3 -I scripts/smoke.py                  # real model: initialize, session/new, one prompt
+swift test                              # framing, path confinement, secret refusal, search, chunker, ledger
+python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, 22 checks
+python3 -I scripts/acp.py eval          # real model: 12 questions on local repositories, prints a score
 
 mkdir -p ~/.local/bin
 cp .build/release/apple-fm-acp ~/.local/bin/apple-fm-acp
-python3 -I scripts/smoke.py --bin ~/.local/bin/apple-fm-acp
 ```
 
-`apple-fm-acp --availability` prints `available` or the reason the model cannot be used.
-`scripts/smoke.py --help` lists options for other prompts, `session/cancel`, and `session/load`.
+Other handy commands:
+
+```sh
+python3 -I scripts/acp.py ask --cwd ~/some/project --verbose "Where is Foo defined?"
+apple-fm-acp --availability                       # "available", or why the model cannot be used
+apple-fm-acp --digest FILE "a question"           # show chunked extraction on one file
+```
+
+## Eval
+
+`eval/questions.json` holds 12 questions about the author's own repositories with a pattern each answer must
+match, including two an earlier trial got wrong and two whose answer sits deep in a large file. Results on
+2026-11-15, macOS 27.2, M5 Pro:
+
+| Build | Score | Typical time per question |
+| --- | --- | --- |
+| First import (`69fc901`): the framework's own tool loop in one long-lived session | 4 of 12 | 2 s |
+| This harness loop | 12 of 12 | 10 s |
+
+The 12 are the questions the loop was tuned on, so read that score as "these now work", not as a general
+accuracy figure. Two of the passes are loose: the extension-version answer is right but also quotes an older
+version from another file, and one answer copies a line that the search had clipped.
 
 ## T3 Code setup
 
-1. Open **Settings → Providers** and pick the ACP Registry provider used for Apple Intelligence (driver
-   `acpRegistry`, source **Local**).
-2. Set the executable (command path) to `/Users/monroe/.local/bin/apple-fm-acp`.
-3. Leave the arguments empty.
-4. Refresh the provider. T3 starts the agent, runs `initialize` and a test `session/new`, and marks it ready.
+1. **Settings → Providers**, the "Apple Intelligence" provider (driver `acpRegistry`, source **Local**).
+2. Set the executable to `/Users/<you>/.local/bin/apple-fm-acp`. Leave the arguments empty.
+3. Start a thread with that provider in the project you want to ask about. The thread's project folder becomes
+   the working directory the tools can read.
 
-Then start a thread with that provider in the project you want to ask about. The thread's project folder
-becomes the working directory the tools can read.
-
-If the provider shows an error, its message is the reason: Apple Intelligence turned off, the model still
-downloading, or the working directory missing.
+T3 watches its `settings.json`, so the path can also be edited there while T3 runs
+(`providerInstances.<id>.config.commandPath`).
 
 ## Protocol notes
 
-Shapes were matched to the `effect-acp` client bundled in T3 Code (Beta) 0.1.9.
+Checked against the ACP client bundled in T3 Code (Beta) 0.1.9.
 
-- Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout. Logs go to stderr only and never include prompts,
-  replies, or file contents. `APPLE_FM_ACP_DEBUG=1` adds token counts and full model errors to stderr.
+- Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout. The agent exits when stdin closes.
 - `initialize`: T3 sends `protocolVersion: 2` together with the v1 fields and treats a reply without an `info`
   key as ACP v1. This agent answers `protocolVersion: 1` with `agentInfo`, `agentCapabilities`
   (`loadSession: true`, no image/audio/embedded context, no MCP transports) and `authMethods: []`.
-- T3's ACP Registry runtime advertises `fs.readTextFile: false`, `fs.writeTextFile: false` and `terminal: false`,
-  so the agent reads files itself.
-- `session/new` and `session/load` take `cwd`; `mcpServers` is ignored. Both fail with a readable JSON-RPC
-  error (`-32000`) when the model is unavailable.
-- `session/prompt` streams `session/update` notifications: `agent_message_chunk` (text deltas), `tool_call`
-  (`in_progress`, kind `read` or `search`, `rawInput`) and `tool_call_update` (`completed` or `failed`, text
-  content, `locations`). The response carries `stopReason`: `end_turn`, `cancelled` (after `session/cancel`),
-  `refusal` (Apple's guardrails), or `max_tokens` (the question cannot fit even after a context reset).
+- T3 advertises `fs.readTextFile: false`, `fs.writeTextFile: false` and `terminal: false` to local ACP agents, so
+  the agent reads files itself.
+- `session/new` and `session/load` take `cwd`; `mcpServers` is ignored.
+- `session/prompt` streams `session/update` notifications: `tool_call` (`in_progress`, kind `search` or `read`,
+  `rawInput`), `tool_call_update` (progress titles, then `completed` or `failed` with text content and
+  `locations`), and `agent_message_chunk`. The response carries `stopReason`: `end_turn`, or `cancelled` after
+  `session/cancel`.
 - Other methods return `-32601`.
 
 ## Layout
 
-- `Sources/ACPCore`: JSON-RPC framing, `Workspace` (path confinement) and `FileTools`. No model dependency.
-- `Sources/apple-fm-acp`: stdio loop (`main.swift`), one `ChatSession` actor per ACP session, and the
-  FoundationModels tools (`ModelTools.swift`).
+- `Sources/ACPCore`: no model dependency, unit tested. JSON-RPC framing, `Workspace` (confinement and secret
+  refusal), `FileTools` (search, read, list), `Chunker` and `QuoteCheck`, `EvidenceLedger`, `Budget`.
+- `Sources/apple-fm-acp`: `main.swift` (stdio loop and ACP methods), `Agent.swift` (the step loop, answer gate
+  and budgeting), `Tools.swift` (the tool protocol, the three tools, chunked extraction), `Model.swift` (every
+  FoundationModels call), `Transport.swift`.
+- `scripts/acp.py`: the fake ACP client behind `ask`, `e2e` and `eval`.
 
-### Adding write and shell tools later
-
-`ModelTools.swift` has the seam: every tool call goes through `ToolContext.run`, which asks a `PermissionGate`
-before running. v1 uses `ReadOnlyGate`, which allows `ToolAccess.readOnly` and refuses everything else. A
-write or shell tool would declare `.needsPermission`, and a new gate would send `session/request_permission`
-to the client and wait for the reply; `main.swift` already parses incoming responses and drops them at the
-marked place.
+Tools sit behind one protocol (`AgentTool`) with an access level: `readOnly` now, `needsPermission` for the
+phase 2 edit and run tools (each call approved through `session/request_permission`), `external` for phase 3
+MCP and web tools.

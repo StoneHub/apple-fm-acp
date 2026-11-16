@@ -1,0 +1,31 @@
+{
+  "root": "~/Developer/GitRepos",
+  "note": "Questions about Monroe's own repositories. expect and reject are case-insensitive regular expressions tested against the answer text. Facts were checked on 2026-11-15; update them when the repositories change.",
+  "questions": [
+    {"id": "applefm-definition", "cwd": "FM/swift", "question": "Where is AppleFMClient defined?",
+     "expect": "Sources/AppleFM/AppleFM\\.swift", "why": "An earlier trial answered with a file that only uses it."},
+    {"id": "tailops-fleet-refresh", "cwd": "tailops-monitor", "question": "How often does TailOps refresh Fleet health?",
+     "expect": "15[ -]minutes?", "why": "README.md says tailscale status runs every hour a few lines above the right answer; an earlier trial took the first hit."},
+    {"id": "applefm-max-context", "cwd": "FM/swift", "question": "What is the value of maximumContextCharacters in AppleFMClient?",
+     "expect": "6[_,]?000"},
+    {"id": "terminal-output-cap", "cwd": "FM/terminal", "question": "How many characters of output per command does the terminal assistant keep in its context?",
+     "expect": "1[,_]?800", "why": "Deep in a large file: README.md line 102 of 192, about 11 KB."},
+    {"id": "tailops-pending-path", "cwd": "tailops-monitor", "question": "Which HTTP path do Wormhole pending-transfer notices get posted to?",
+     "expect": "/wormhole/pending", "why": "Deep in a large file: line 282 and 383 of a 491-line Swift source."},
+    {"id": "tailops-wormhole-port", "cwd": "tailops-monitor", "question": "Which TCP port does the Wormhole pending-transfer listener use?",
+     "expect": "39117"},
+    {"id": "tailops-stale-minutes", "cwd": "tailops-monitor", "question": "After how many minutes is a Fleet node's health reading marked stale?",
+     "expect": "\\b45\\b", "why": "The same README also mentions 30 and 90 minutes for other things."},
+    {"id": "vscode-version", "cwd": "FM/vscode", "question": "What version is this VS Code extension?",
+     "expect": "0\\.1\\.9"},
+    {"id": "swift-release-command", "cwd": "FM/swift", "question": "Which script do I run to build a release, according to the README?",
+     "expect": "release\\.sh", "why": "Near the end of an 11 KB README."},
+    {"id": "missing-symbol", "cwd": "FM/swift", "question": "Where is the PaymentProcessor class defined?",
+     "expect": "not found|no match|n[o']t find|did not find|does not|doesn't|is not|isn't|no (class|definition|such)|unable",
+     "reject": "PaymentProcessor\\.swift|Sources/\\S+\\.swift", "why": "It does not exist. The right answer says so and names no file."},
+    {"id": "terminal-accept-key", "cwd": "FM/terminal", "question": "Which key accepts the reviewed command in the shell?",
+     "expect": "\\btab\\b"},
+    {"id": "fleet-safari-mcp", "cwd": "fleet", "question": "Which command starts Safari's MCP server?",
+     "expect": "safaridriver\\s+--mcp"}
+  ]
+}

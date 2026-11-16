@@ -2,7 +2,7 @@
 
 An ACP (Agent Client Protocol) agent backed by Apple's on-device model, so "Apple Intelligence" works as a free, offline agent provider in T3 Code and any other ACP client.
 
-Status: phase 1 in progress. Facts below were checked on 2026-11-15 against macOS 27.2 (M5 Pro), Swift 6.4, T3 Code (Beta) 0.1.9 and the ACP site.
+Status: phase 1 built and verified on 2026-11-15 (unit tests, 22 end-to-end checks, eval 12 of 12 against 4 of 12 for the first import). Phases 2 and 3 are not started. Facts below were checked on 2026-11-15 against macOS 27.2 (M5 Pro), Swift 6.4, T3 Code (Beta) 0.1.9 and the ACP site.
 
 ## Rules that do not change
 
@@ -41,7 +41,7 @@ It does not depend on FM/swift's `AppleFM` library: that client hides model erro
 
 FoundationModels can run tools itself inside one `respond` call, but then every tool result stays in that session's transcript, the harness cannot cap steps or trim history between them, and one large result ends the turn with an overflow. So each prompt turn runs as separate short model calls that the harness assembles:
 
-1. **Decide** (fresh session, guided generation, greedy, at most 8 per turn). Input: the question, a recap of earlier turns, the top level of the working directory, and the evidence gathered so far. Output: one `Step` (`action` = one of the tool names or `answer`, plus `path`, `query`, `line`).
+1. **Decide** (fresh session, guided generation, greedy, at most 8 per turn). Input: the question, a recap of earlier turns, the top level of the working directory, and the evidence gathered so far. Output: one `Step` (`action` = one of the tool names, `answer`, or `chat` for a message that is not about the project; plus `path`, `query`, `line`). Before the model's first tool step the harness looks the whole question up itself (lines holding its rarer words), which costs no model call.
 2. **Run the tool** in the harness. Report it to the client as `tool_call` (`in_progress`) then `tool_call_update` (`completed` or `failed`) with its text and file location. Add the capped result to the evidence ledger.
 3. **Answer** (fresh session, streamed as `agent_message_chunk`). Input: the question and the evidence. No tools.
 
@@ -92,9 +92,10 @@ In the harness, not only in the prompt:
 
 - Search results are ranked (definition lines first, tests last) and labelled, and show enough of each line to tell similar hits apart.
 - A search with no hits is widened automatically (case, identifier words) before the model is told there is nothing.
-- A repeated identical step is refused with a note instead of being run again.
-- **Answer gate, one nudge per turn.** When the model chooses `answer`, the harness checks: is there any evidence at all; has at least one file been read, not just searched; was the file the answer rests on actually opened. If not, the step is turned back once with a concrete suggestion (read the top hit; try `README.md`, `docs/`, other keywords, sibling folders).
-- After the answer, any file path it names that never appeared in a tool result gets a one-line "not verified" note.
+- The first lookup is the harness's own: the model tends to search for one generic name, so the harness ranks lines by the question's rarer words before the model chooses anything.
+- A repeated identical step, including one that failed, is not run again; it is treated like wanting to answer.
+- **Answer gate, once per turn.** When the model chooses `answer`, the harness checks: is there any evidence at all; has at least one file been opened, not just searched. If not, the harness does the obvious next look itself (opens the best hit; or reads the README and lists `docs/` when nothing was found) and asks again.
+- After the answer, any file path it names that appears in nothing the tools returned gets a one-line "not verified" note.
 - At the step cap the agent answers from what it has and says the search was cut short.
 
 ## Phases
@@ -107,5 +108,5 @@ In the harness, not only in the prompt:
 ## Test plan
 
 - **Unit (`swift test`, no model):** JSON-RPC parsing and one-line encoding; path confinement (`..`, absolute paths, symlinks out of the root); secret-file refusal in read and search; search ranking; chunk splitting on a fake token counter; quote checking; ledger shrinking under budget.
-- **End to end (`scripts/acp_client.py`):** start the binary; T3-style `initialize` gets a v1 reply; `session/new`; a prompt produces tool call updates, message chunks and `end_turn`; `session/cancel` mid-turn gives `cancelled`; a path outside the root and a `.env` read are refused; garbage input gets a parse error and the process stays up.
-- **Eval (`eval/questions.json`, `scripts/eval.py`):** about 12 questions with expected answers, including the two an earlier trial got wrong (where `AppleFMClient` is defined; how often TailOps refreshes Fleet health) and two whose answer sits deep in a large file. The score is reported as it comes out, with the failures listed.
+- **End to end (`scripts/acp.py e2e`):** start the binary; T3-style `initialize` gets a v1 reply; `session/new`; a prompt produces tool call updates, message chunks and `end_turn`; `session/cancel` mid-turn gives `cancelled`; a `.env` read and a path outside the root are refused and their contents never reach stdout or stderr; garbage input gets a parse error and the process stays up; chunked extraction returns only real lines; the process exits when stdin closes.
+- **Eval (`eval/questions.json`, `scripts/acp.py eval`):** about 12 questions with expected answers, including the two an earlier trial got wrong (where `AppleFMClient` is defined; how often TailOps refreshes Fleet health) and two whose answer sits deep in a large file. The score is reported as it comes out, with the failures listed.

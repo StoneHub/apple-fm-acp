@@ -3,6 +3,7 @@ import Foundation
 public enum WorkspaceError: Error, Equatable, CustomStringConvertible {
     case rootNotFound(String)
     case outsideWorkspace(String)
+    case secret(String)
     case notFound(String)
     case notADirectory(String)
     case notAFile(String)
@@ -12,11 +13,48 @@ public enum WorkspaceError: Error, Equatable, CustomStringConvertible {
         switch self {
         case .rootNotFound(let p): return "Working directory not found: \(p)"
         case .outsideWorkspace(let p): return "Error: \(p) is outside the working directory. Only paths inside it can be read."
+        case .secret(let p): return "Error: \(p) looks like a secrets file (keys, tokens or passwords), so this agent does not read it."
         case .notFound(let p): return "Error: no such file or directory: \(p)"
         case .notADirectory(let p): return "Error: \(p) is not a directory. Use read_file for files."
         case .notAFile(let p): return "Error: \(p) is a directory. Use list_dir for directories."
         case .unreadable(let p): return "Error: \(p) is not a readable text file."
         }
+    }
+}
+
+/// Files that usually hold credentials. They are refused by name, before anything is read, in both
+/// read_file and search. Erring towards refusal is intended: a wrongly refused file costs one answer.
+public enum SecretFiles {
+    /// Anything inside these folders.
+    static let folders: Set<String> = [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".git"]
+    static let names: Set<String> = [
+        ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", ".htpasswd", ".dockercfg", ".pgpass",
+        "credentials", "master.key", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"
+    ]
+    static let extensions: Set<String> = [
+        "pem", "key", "p12", "pfx", "jks", "keystore", "kdbx", "ppk", "secret", "secrets", "tfstate", "tfvars"
+    ]
+    /// `.env.example` and the like document variable names without values.
+    static let harmlessEnvSuffixes: Set<String> = ["example", "sample", "template", "dist", "defaults"]
+    /// A data or config file whose name contains one of `markers` is treated as a secret store.
+    static let markers = ["secret", "credential", "token", "apikey", "api_key", "api-key", "password", "service-account", "serviceaccount"]
+    static let dataExtensions: Set<String> = ["", "json", "yml", "yaml", "toml", "txt", "ini", "cfg", "conf", "properties", "plist", "xml", "env"]
+
+    /// `relativePath` is relative to the working directory. A folder is secret only by the folder rule, so a
+    /// source folder called `tokens` stays listable.
+    public static func isSecret(_ relativePath: String, isDirectory: Bool = false) -> Bool {
+        let parts = relativePath.lowercased().split(separator: "/").map(String.init)
+        guard let name = parts.last else { return false }
+        if parts.dropLast().contains(where: { folders.contains($0) }) || folders.contains(name) { return true }
+        if isDirectory { return false }
+        if names.contains(name) { return true }
+        if name == ".env" || name.hasSuffix(".env") { return true }
+        if name.hasPrefix(".env.") { return !harmlessEnvSuffixes.contains(String(name.dropFirst(5))) }
+        if name.hasPrefix("id_"), !name.hasSuffix(".pub"), names.contains(String(name.prefix(while: { $0 != "." }))) { return true }
+        let ext = name.contains(".") ? String(name.split(separator: ".").last ?? "") : ""
+        if extensions.contains(ext) { return true }
+        if dataExtensions.contains(ext), markers.contains(where: { name.contains($0) }) { return true }
+        return false
     }
 }
 
@@ -40,17 +78,26 @@ public struct Workspace: Sendable, Equatable {
         return String(cString: pointer)
     }
 
-    /// The absolute real path for a model-supplied path, or an error when it leaves the root or does not exist.
+    /// The absolute real path for a model-supplied path, or an error when it leaves the root, names a secrets
+    /// file, or does not exist. The secrets check runs on both the path as written and the path it resolves
+    /// to, so a harmless-looking symlink to `.env` is refused too.
     public func resolve(_ path: String?) throws -> String {
-        let trimmed = (path ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = (path ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Models wrap paths in quotes or backticks often enough to be worth forgiving.
+        trimmed = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "`'\""))
         if trimmed.isEmpty || trimmed == "." || trimmed == "./" { return root }
         let joined = trimmed.hasPrefix("/") ? trimmed : root + "/" + trimmed
         // Check the textual form first so a missing path outside the root is reported as outside, not as missing.
         let lexical = URL(fileURLWithPath: joined).standardizedFileURL.path
-        guard let real = Self.realPath(joined) else {
-            throw contains(lexical) ? WorkspaceError.notFound(trimmed) : WorkspaceError.outsideWorkspace(trimmed)
+        guard contains(lexical) || Self.realPath(joined).map(contains) == true else {
+            throw WorkspaceError.outsideWorkspace(trimmed)
         }
+        var isDirectory: ObjCBool = false
+        FileManager.default.fileExists(atPath: joined, isDirectory: &isDirectory)
+        if SecretFiles.isSecret(relative(lexical), isDirectory: isDirectory.boolValue) { throw WorkspaceError.secret(trimmed) }
+        guard let real = Self.realPath(joined) else { throw WorkspaceError.notFound(trimmed) }
         guard contains(real) else { throw WorkspaceError.outsideWorkspace(trimmed) }
+        if SecretFiles.isSecret(relative(real), isDirectory: isDirectory.boolValue) { throw WorkspaceError.secret(trimmed) }
         return real
     }
 

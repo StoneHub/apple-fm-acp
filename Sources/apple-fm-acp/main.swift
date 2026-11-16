@@ -3,7 +3,7 @@ import Foundation
 
 // apple-fm-acp: an Agent Client Protocol agent over stdio, backed by Apple's on-device Foundation Model.
 
-let agentVersion = "0.1.0"
+let agentVersion = "0.2.0"
 
 if CommandLine.arguments.contains("--version") {
     print("apple-fm-acp \(agentVersion)")
@@ -15,13 +15,30 @@ if CommandLine.arguments.contains("--availability") {
     exit(0)
 }
 
+if let flag = CommandLine.arguments.firstIndex(of: "--digest"), CommandLine.arguments.count > flag + 2 {
+    // A terminal check of chunked extraction, not part of the protocol: apple-fm-acp --digest FILE QUESTION
+    // prints the lines of FILE the model picked for QUESTION, after they were checked against the file.
+    let file = URL(fileURLWithPath: CommandLine.arguments[flag + 1])
+    let question = CommandLine.arguments[(flag + 2)...].joined(separator: " ")
+    do {
+        let workspace = try Workspace(root: file.deletingLastPathComponent().path)
+        let loaded = try FileTools.load(workspace, path: file.lastPathComponent)
+        let context = ToolContext(workspace: workspace, question: question, model: OnDeviceModel(), counter: SystemTokenCounter()) { log($0) }
+        print(try await Extractor.digest(of: loaded, context: context, maxCharacters: Budget.characters(forTokens: Budget.toolResultTokens)).text)
+        exit(0)
+    } catch {
+        log("digest failed: \((error as? WorkspaceError)?.description ?? String(describing: type(of: error)))")
+        exit(1)
+    }
+}
+
 signal(SIGPIPE, SIG_IGN)
 
 final class Sessions: @unchecked Sendable {
     private let lock = NSLock()
-    private var sessions: [String: ChatSession] = [:]
-    func get(_ id: String) -> ChatSession? { lock.lock(); defer { lock.unlock() }; return sessions[id] }
-    func set(_ id: String, _ session: ChatSession) { lock.lock(); sessions[id] = session; lock.unlock() }
+    private var sessions: [String: AgentSession] = [:]
+    func get(_ id: String) -> AgentSession? { lock.lock(); defer { lock.unlock() }; return sessions[id] }
+    func set(_ id: String, _ session: AgentSession) { lock.lock(); sessions[id] = session; lock.unlock() }
 }
 
 let writer = StdoutWriter()
@@ -47,14 +64,13 @@ func promptText(_ blocks: [JSONValue]) -> String {
     }.joined(separator: "\n")
 }
 
-func openSession(id: String, params: JSONValue, restored: Bool) throws -> ChatSession {
+func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentSession {
     guard let cwd = params["cwd"]?.stringValue else { throw AgentError("cwd is required", code: JSONRPC.invalidParams) }
-    if let problem = ModelAvailability.problem() { throw AgentError(problem) }
     let workspace: Workspace
     do { workspace = try Workspace(root: cwd) } catch {
         throw AgentError("Working directory not found: \(cwd)", code: JSONRPC.invalidParams)
     }
-    let session = ChatSession(id: id, workspace: workspace, writer: writer, restored: restored)
+    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored)
     sessions.set(id, session)
     return session
 }
@@ -79,7 +95,8 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
             writer.send(JSONRPC.result(id: id, [:]))
         case "session/new":
             let session = try openSession(id: "fm-" + UUID().uuidString.lowercased(), params: params, restored: false)
-            log("session \(session.id) started in \(session.workspace.root)")
+            // Only the id is logged: params carry the client's MCP servers, whose env holds an authorization header.
+            log("session \(session.id) started")
             writer.send(JSONRPC.result(id: id, ["sessionId": .string(session.id)]))
         case "session/load":
             // Nothing is persisted, so a loaded session keeps its id but starts with an empty model memory.
