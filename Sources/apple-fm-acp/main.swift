@@ -39,6 +39,12 @@ final class Sessions: @unchecked Sendable {
     private var sessions: [String: AgentSession] = [:]
     func get(_ id: String) -> AgentSession? { lock.lock(); defer { lock.unlock() }; return sessions[id] }
     func set(_ id: String, _ session: AgentSession) { lock.lock(); sessions[id] = session; lock.unlock() }
+    /// The client's name from `initialize`, so the model can say where it is running.
+    private var client: String?
+    var clientName: String? {
+        get { lock.lock(); defer { lock.unlock() }; return client }
+        set { lock.lock(); client = newValue; lock.unlock() }
+    }
 }
 
 let writer = StdoutWriter()
@@ -70,7 +76,8 @@ func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentS
     do { workspace = try Workspace(root: cwd) } catch {
         throw AgentError("Working directory not found: \(cwd)", code: JSONRPC.invalidParams)
     }
-    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored)
+    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored,
+                               version: agentVersion, client: sessions.clientName)
     sessions.set(id, session)
     return session
 }
@@ -79,6 +86,9 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
     do {
         switch method {
         case "initialize":
+            let info = params["clientInfo"]
+            let name = (info?["title"]?.stringValue ?? info?["name"]?.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            sessions.clientName = name.map { String($0.prefix(60)) }.flatMap { $0.isEmpty ? nil : $0 }
             // T3 Code offers ACP v2 and falls back to v1 when the reply has the v1 shape (no `info` key).
             // This agent speaks v1: `session/prompt` answers with the stop reason when the turn ends.
             writer.send(JSONRPC.result(id: id, [

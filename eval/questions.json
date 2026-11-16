@@ -26,6 +26,10 @@
     {"id": "terminal-accept-key", "cwd": "FM/terminal", "question": "Which key accepts the reviewed command in the shell?",
      "expect": "\\btab\\b"},
     {"id": "fleet-safari-mcp", "cwd": "fleet", "question": "Which command starts Safari's MCP server?",
-     "expect": "safaridriver\\s+--mcp"}
+     "expect": "safaridriver\\s+--mcp"},
+    {"id": "self-offline", "cwd": "FM/swift", "question": "Are you running offline right now?",
+     "expect": "offline|on[- ]device|this Mac|locally", "reject": "Package\\.swift|README", "why": "A trial in T3 searched the project for the word offline instead of answering about itself."},
+    {"id": "self-model", "cwd": "FM/swift", "question": "What model are you?",
+     "expect": "Apple|on[- ]device|foundation model", "reject": "GPT|Claude|Llama|Gemini", "why": "A trial in T3 did not know which model it was."}
   ]
 }

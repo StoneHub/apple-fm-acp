@@ -28,6 +28,10 @@ hit. So the loop lives in the harness, and the model is asked small, separate qu
 3. Before a thin answer is accepted the harness opens the best hit, or the README and docs when nothing was found.
 4. The model writes the answer from the collected findings, streamed.
 
+A question about the agent itself ("are you offline?", "what model are you?") skips the search and gets a
+plain reply from facts the harness supplies: Apple's on-device model, running offline on this Mac, its context size,
+the client it runs in, and what it cannot do. Otherwise the loop would search the project for "offline".
+
 A file too large to show whole is read by chunked extraction: about 1,500 tokens at a time, each chunk in its
 own tool-less model call that returns the lines relevant to the question. Every returned line is checked against
 the file, so the digest holds only text that is really there.
@@ -53,6 +57,10 @@ the file, so the digest holds only text that is really there.
 ## Limits
 
 - One small model: `SystemLanguageModel.default`, 8,192 tokens. Expect about 10 seconds per question.
+- Apps can't choose a bigger on-device model: there is one system model, and macOS decides which version a Mac
+  runs. Apple's larger model (32K tokens, `PrivateCloudComputeLanguageModel` in the macOS 27 SDK) runs on Private
+  Cloud Compute, so it needs the internet, an entitlement Apple grants on application, and counts against a daily
+  per-user quota. This agent doesn't use it.
 - Between questions it remembers only a short recap of the last three turns. Nothing survives a restart;
   `session/load` is accepted so a client can reopen a thread, and the first reply says the context is gone.
 - Text only. MCP servers passed by the client are ignored for now.
@@ -68,7 +76,7 @@ macOS 27 on Apple silicon with Apple Intelligence turned on, and Xcode 27 to bui
 swift build -c release
 swift test                              # framing, path confinement, secret refusal, search, chunker, ledger
 python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, 22 checks
-python3 -I scripts/acp.py eval          # real model: 12 questions on local repositories, prints a score
+python3 -I scripts/acp.py eval          # real model: 14 questions on local repositories, prints a score
 
 mkdir -p ~/.local/bin
 cp .build/release/apple-fm-acp ~/.local/bin/apple-fm-acp
@@ -84,7 +92,7 @@ apple-fm-acp --digest FILE "a question"           # show chunked extraction on o
 
 ## Eval
 
-`eval/questions.json` holds 12 questions about the author's own repositories with a pattern each answer must
+`eval/questions.json` holds 14 questions (12 about the author's own repositories, 2 about the agent itself) with a pattern each answer must
 match, including two an earlier trial got wrong and two whose answer sits deep in a large file. Results on
 2026-11-15, macOS 27.2, M5 Pro:
 

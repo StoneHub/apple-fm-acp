@@ -21,10 +21,14 @@ actor AgentSession {
     /// Set when the client reloaded a session after a restart: earlier turns are gone.
     private var pendingNotice: String?
 
-    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool) {
+    /// What the model says about itself in a plain reply; see `AboutAgent`.
+    private let about: String
+
+    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, version: String, client: String?) {
         self.id = id
         self.workspace = workspace
         self.writer = writer
+        self.about = AboutAgent.facts(contextTokens: OnDeviceModel().contextSize(), version: version, client: client)
         self.pendingNotice = restored
             ? "_The on-device agent does not keep conversations across restarts, so this continues without the earlier context._\n\n"
             : nil
@@ -93,10 +97,12 @@ actor AgentSession {
         var steps = 0
         var nudged = false
         var repeats = 0
-        var chat = false
+        // A question about the agent itself goes straight to a plain reply: searching the project for "offline"
+        // or "model" answers from whatever those files say.
+        var chat = AboutAgent.isAboutAgent(question)
         var cutShort = false
 
-        loop: while true {
+        loop: while !chat {
             try Task.checkCancellation()
             guard steps < Budget.maxSteps else { cutShort = true; break }
             let step: Step
@@ -143,7 +149,7 @@ actor AgentSession {
             }
         }
 
-        let instructions = chat ? OnDeviceModel.chatInstructions : OnDeviceModel.answerInstructions
+        let instructions = chat ? OnDeviceModel.chatInstructions(about: about) : OnDeviceModel.answerInstructions
         var text = try await write(instructions: instructions, question: question, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let fallback = "_The on-device model returned no answer. Try rephrasing or asking a narrower question._"

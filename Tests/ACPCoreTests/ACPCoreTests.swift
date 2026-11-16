@@ -239,3 +239,35 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
     let tiny = ledger.render(budgetCharacters: 200, keywords: [])
     #expect(tiny.contains("left out for space") && tiny.contains("[3] search"))
 }
+
+// MARK: Questions about the agent itself
+
+@Test func questionsAboutTheAgentAreRecognized() {
+    for message in [
+        "are you offline?", "Are you running locally right now?", "What model are you?", "which model is this",
+        "who are you", "Do you need the internet?", "What’s your name?", "is your model apple intelligence?",
+        "Are you an on-device LLM?", "how big is your context window", "do you send my code to the cloud?"
+    ] {
+        #expect(AboutAgent.isAboutAgent(message), "\(message)")
+    }
+}
+
+@Test func projectQuestionsAreNotMistakenForQuestionsAboutTheAgent() {
+    for message in [
+        "How does the app handle offline mode?", "Where is the model defined?", "Can you find where offline sync is handled?",
+        "Which file loads the Core ML model?", "Where is AppleFMClient defined?", "What does the README say about the network layer?",
+        "Show me the function that checks if you are online", "How often does TailOps refresh Fleet health?"
+    ] {
+        #expect(!AboutAgent.isAboutAgent(message), "\(message)")
+    }
+}
+
+@Test func agentFactsNameTheModelOfflineUseAndLimits() {
+    let facts = AboutAgent.facts(contextTokens: 8_192, version: "0.2.0", client: "T3 Code")
+    #expect(facts.contains("Apple's on-device foundation model"))
+    #expect(facts.contains("work offline"))
+    #expect(facts.contains("8192 tokens"))
+    #expect(facts.contains("inside T3 Code"))
+    #expect(facts.contains("cannot switch to a larger one"))
+    #expect(!AboutAgent.facts(contextTokens: 4_096, version: "0.2.0", client: nil).contains("inside"))
+}
