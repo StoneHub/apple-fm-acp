@@ -73,7 +73,8 @@ actor AgentSession {
         do {
             // Greetings and questions about the agent get a plain reply: searching the project for "hey" or
             // "offline" answers from whatever those files happen to say.
-            reply = try await answerQuestion(prompt.question, plainReply: AboutAgent.plainReply(for: prompt.message, hasAttachments: !prompt.attachments.isEmpty))
+            let question = prompt.question(opening: { path in (try? self.workspace.resolve(path)) != nil })
+            reply = try await answerQuestion(question, plainReply: AboutAgent.plainReply(for: prompt.message, hasAttachments: !prompt.attachments.isEmpty))
             remember(user: prompt.message, assistant: reply)
             return "end_turn"
         } catch is CancellationError {

@@ -19,11 +19,21 @@ public struct UserPrompt: Sendable, Equatable {
     public let truncated: Bool
     /// Block kinds, sizes and tag names, never content. Safe for stderr.
     public let shape: String
+    /// The start of each embedded file's text, by path, for files the tools cannot open (see `question(opening:)`).
+    public var embeddedText: [String: String] = [:]
 
     /// The text the step loop works from: the message, plus the attached files it may open.
-    public var question: String {
+    public var question: String { question(opening: { _ in true }) }
+
+    /// The message plus attachments. An embedded file `canOpen` rejects (outside the project, or not a file) is
+    /// quoted, up to 3,000 characters, since the tools could not read it.
+    public func question(opening canOpen: (String) -> Bool) -> String {
         guard !attachments.isEmpty else { return message }
-        return message + "\n(Attached: " + attachments.prefix(5).joined(separator: ", ") + ")"
+        var text = message + "\n(Attached: " + attachments.prefix(5).joined(separator: ", ") + ")"
+        for path in attachments.prefix(5) where !canOpen(path) {
+            if let excerpt = embeddedText[path] { text += "\n[Attached file: \(path)]\n" + excerpt }
+        }
+        return text
     }
 }
 
@@ -41,19 +51,29 @@ public enum PromptReader {
         var attachments: [String] = []
         var dropped = 0
         var kinds: [String] = []
+        var embedded: [String: String] = [:]
+        // Text and file mentions in order, so text split around a mention can be put back together.
+        var pieces: [(text: String, isFile: Bool)] = []
         for block in blocks {
             switch block["type"]?.stringValue {
             case "text":
                 let text = block["text"]?.stringValue ?? ""
                 texts.append(text)
                 kinds.append("text \(text.count)")
+                pieces.append((text.trimmingCharacters(in: .whitespacesAndNewlines), false))
             case "resource_link":
-                if let uri = block["uri"]?.stringValue { attachments.append(displayPath(uri)) }
+                if let uri = block["uri"]?.stringValue {
+                    attachments.append(displayPath(uri))
+                    pieces.append((block["name"]?.stringValue ?? (displayPath(uri) as NSString).lastPathComponent, true))
+                }
                 kinds.append("link")
             case "resource":
                 let resource = block["resource"]
-                attachments.append(displayPath(resource?["uri"]?.stringValue ?? "attachment"))
+                let path = displayPath(resource?["uri"]?.stringValue ?? "attachment")
+                attachments.append(path)
+                pieces.append(((path as NSString).lastPathComponent, true))
                 let size = resource?["text"]?.stringValue?.count ?? 0
+                if let body = resource?["text"]?.stringValue { embedded[path] = String(body.prefix(3_000)) }
                 dropped += size
                 kinds.append("resource \(size)")
             case let other:
@@ -68,12 +88,19 @@ public enum PromptReader {
         var keptLast = false
         var tagNames: [String] = []
         if nonEmpty.count > 1 {
-            // Several text blocks. The last holds the person's words and earlier ones are the client's context,
-            // unless the text was split around file mentions: then the short pieces are kept in order.
-            let kept = splitAroundFiles ? nonEmpty.dropLast().filter { $0.count <= paragraphLimit } : []
-            dropped += nonEmpty.dropLast().reduce(0) { $0 + $1.count } - kept.reduce(0) { $0 + $1.count }
-            message = kept.joined(separator: " ")
-            message += (message.isEmpty ? "" : " ") + nonEmpty.last!
+            if splitAroundFiles {
+                // The person's text was split around file mentions ("Explain ", @file, " in detail"): put it back
+                // together with each file's name where it sat. Only a long block ahead of everything is context.
+                var parts = pieces.filter { !$0.text.isEmpty }
+                if let first = parts.first, !first.isFile, first.text.count > paragraphLimit {
+                    dropped += first.text.count
+                    parts.removeFirst()
+                }
+                message = parts.map(\.text).joined(separator: " ")
+            } else {
+                // Several text blocks: the last holds the person's words and earlier ones are the client's context.
+                dropped += nonEmpty.dropLast().reduce(0) { $0 + $1.count }
+            }
         } else if message.count > cap {
             // One block too long to use whole. A client may have wrapped its context, or the person's words, in
             // tags; failing that, the words that ask something come last.
@@ -110,8 +137,10 @@ public enum PromptReader {
         var shape = "\(blocks.count) block\(blocks.count == 1 ? "" : "s") [\(kinds.joined(separator: ", "))]"
         if !tagNames.isEmpty { shape += " tags [\(Set(tagNames).sorted().joined(separator: ", "))]" }
         shape += ", message \(message.count), dropped \(dropped)"
-        return UserPrompt(message: message, attachments: attachments, droppedCharacters: dropped,
-                          keptLastParagraph: keptLast, truncated: truncated, shape: shape)
+        var prompt = UserPrompt(message: message, attachments: attachments, droppedCharacters: dropped,
+                                keptLastParagraph: keptLast, truncated: truncated, shape: shape)
+        prompt.embeddedText = embedded
+        return prompt
     }
 
     struct Section { let name: String; let body: String; let whole: String }
@@ -133,7 +162,10 @@ public enum PromptReader {
     }
 
     static func displayPath(_ uri: String) -> String {
-        if uri.hasPrefix("file:"), let url = URL(string: uri) { return url.path }
-        return uri
+        guard uri.hasPrefix("file:") else { return uri }
+        if let url = URL(string: uri) { return url.path }
+        // An unencoded URI ("file:///My Project/a.swift") is not a valid URL; strip the scheme instead.
+        let path = uri.replacingOccurrences(of: "^file://(localhost)?", with: "", options: .regularExpression)
+        return path.removingPercentEncoding ?? path
     }
 }

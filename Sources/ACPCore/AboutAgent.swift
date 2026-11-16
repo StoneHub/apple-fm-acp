@@ -12,7 +12,7 @@ public enum AboutAgent {
         #"\bwho are (you|u)\b"#,
         #"^(so |ok |and )?what are (you|u)\s*[?.!]*$"#,
         #"\bwho (made|built|created|trained) (you|u)\b"#,
-        #"\b(what|which) (ai |language |model |afm )?(model|llm|ai|tier|version)( of [a-z ]+)? (are|r) (you|u)( running| using| based on| exactly)?\s*([?.!]|$)"#,
+        #"\b(what|which) (ai |language |model |afm )?(model|llm|ai|tier)( of (apple intelligence|afm|the model))? (are|r) (you|u)( running| using| based on| exactly)?\s*([?.!]|$)"#,
         #"\bare (you|u) (an? |the |running |using |working |still |really |fully |completely |connected to |just |able to |able to work |able to run )*(offline|online|local|locally|on[- ]device|the internet|apple intelligence|afm|an? llm|apple's (model|llm|ai|on[- ]device|foundation))\b"#,
         #"\bhow (big|smart|large|capable) are (you|u)\b"#,
         #"\bwhat('s| is) your name\s*[?.!]*$"#,
@@ -33,6 +33,7 @@ public enum AboutAgent {
         #"\b(what|which) (ai |language )?(model|llm|ai|tier) (is|are) (running|this)\s*[?.!]*$"#,
         #"\byour (llm|tier|context window|context size|limits|limitations)\b"#,
         #"\bwhat can (you|u) do\s*[?.!]*$"#,
+        #"^(what|which) version are (you|u)\s*[?.!]*$"#,
         // Whole short questions about "this" or "it": the assistant, not a variable or view.
         #"^(is|does) (this|it) (run|running|work|working|use|using|need|needs) (\w+ )?(offline|locally|on[- ]device|apple intelligence|afm|without (the )?internet|(the )?internet)\s*[?.!]*$"#,
         #"^is (this|it) (apple intelligence|afm|on[- ]device|offline)\s*[?.!]*$"#,
@@ -76,12 +77,12 @@ public enum AboutAgent {
     static let smallTalkAnchors: Set<String> = [
         "hey", "heya", "hi", "hiya", "hello", "helo", "yo", "sup", "howdy", "greetings", "thanks", "thank", "thx",
         "ty", "cheers", "cool", "nice", "great", "awesome", "morning", "afternoon", "evening", "bye", "goodbye",
-        "going", "doing", "ping"
+        "ping"
     ]
 
     /// Whole-message greetings made only of common words ("How are you?", "you there?").
     static let greeting = try! NSRegularExpression(pattern:
-        #"^((hey|hi|hello|yo) )?(how are (you|u)( doing)?|what'?s up|(are )?(you|u) there|anyone (there|home))\W*$"#)
+        #"^((hey|hi|hello|yo) )?(how are (you|u)( doing)?|how'?s it going|how is it going|what'?s up|(are )?(you|u) there|anyone (there|home))\W*$"#)
 
     /// True when `message` is a greeting, thanks or other small talk with nothing to look up.
     public static func isSmallTalk(_ message: String) -> Bool {
@@ -89,7 +90,7 @@ public enum AboutAgent {
             .components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'")).inverted)
             .filter { !$0.isEmpty }
         // A message with no words at all ("?", "...") has nothing to search for either.
-        guard !words.isEmpty else { return true }
+        guard !words.isEmpty else { return message.rangeOfCharacter(from: .decimalDigits) == nil }
         guard words.count <= 6, words.allSatisfy(smallTalkWords.contains) else { return false }
         if words.contains(where: smallTalkAnchors.contains) { return true }
         let text = normalized(message)

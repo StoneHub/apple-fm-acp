@@ -287,7 +287,8 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         "where do you connect to the network in this app?", "in which file do you use the network?", "Is my data sent to Firebase in the onboarding flow?",
         "can you change the timeout to 30s?", "can you edit the README?", "will you write docs for PromptReader?", "can you build a CLI for this?",
         "can you delete the old cache?", "can you run through the steps?", "is my code sent to the server in sync.swift?",
-        "which model runs this function?", "can you use offline mode in the parser?", "what is your name field used for?", "is your model cached?"
+        "which model runs this function?", "can you use offline mode in the parser?", "what is your name field used for?", "is your model cached?",
+        "Which version of Swift are you using?", "What version of the SDK are you using?", "what version of iOS are you running?"
     ] {
         #expect(!AboutAgent.isAboutAgent(message), "\(message)")
     }
@@ -312,7 +313,7 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         #expect(AboutAgent.plainReply(for: message) == .smallTalk, "\(message)")
     }
     for message in ["hey, where is main defined?", "Hi, what does Package.swift build?", "thanks, now find the tests", "hello world function",
-                    "is it up?", "Is it home?", "yes please", "no", "sure", "how is it going to build?", "how are you handling errors?"] {
+                    "is it up?", "Is it home?", "yes please", "no", "sure", "how is it going to build?", "how are you handling errors?", "how are you doing it?", "2+2?", "42"] {
         #expect(!AboutAgent.isSmallTalk(message), "\(message)")
     }
     #expect(AboutAgent.plainReply(for: "", hasAttachments: true) == nil)
@@ -363,8 +364,28 @@ private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid G
 @Test func textSplitAroundFileMentionsIsKeptWhole() {
     let link: JSONValue = .object(["type": "resource_link", "uri": "file:///p/Budget.swift", "name": "Budget.swift"])
     let prompt = PromptReader.read([text("Where is"), link, text("used?")], cap: 3_840)
-    #expect(prompt.message == "Where is used?" && prompt.droppedCharacters == 0)
+    #expect(prompt.message == "Where is Budget.swift used?" && prompt.droppedCharacters == 0)
     #expect(prompt.question.contains("/p/Budget.swift"))
+}
+
+@Test func aLongPastedErrorBeforeAFileMentionIsKept() {
+    let link: JSONValue = .object(["type": "resource_link", "uri": "file:///p/Parser.swift", "name": "Parser.swift"])
+    let error = "Look at this. " + String(repeating: "error: unexpected token at line 12. ", count: 22)
+    let prompt = PromptReader.read([text("Why does"), link, text(error), text("happen?")], cap: 3_840)
+    #expect(prompt.message.hasPrefix("Why does Parser.swift Look at this.") && prompt.message.hasSuffix("happen?"))
+    #expect(prompt.droppedCharacters == 0 && !prompt.truncated)
+}
+
+@Test func embeddedFilesTheToolsCannotOpenAreQuoted() {
+    let resource: JSONValue = .object(["type": "resource", "resource": .object(["uri": "file:///elsewhere/Outside.swift", "text": "func secretSauce() -> Int { return 4217 }"])])
+    let prompt = PromptReader.read([text("What number does secretSauce return?"), resource], cap: 3_840)
+    #expect(prompt.question(opening: { _ in false }).contains("return 4217"))
+    #expect(!prompt.question(opening: { _ in true }).contains("return 4217"))
+}
+
+@Test func unencodedFileURIsBecomePaths() {
+    #expect(PromptReader.displayPath("file:///My Project/a.swift") == "/My Project/a.swift")
+    #expect(PromptReader.displayPath("file:///p/a%20b.swift") == "/p/a b.swift")
 }
 
 @Test func tagsThePersonTypedAreLeftAlone() {
