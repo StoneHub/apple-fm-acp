@@ -73,7 +73,7 @@ actor AgentSession {
         do {
             // Greetings and questions about the agent get a plain reply: searching the project for "hey" or
             // "offline" answers from whatever those files happen to say.
-            reply = try await answerQuestion(prompt.question, plainReply: AboutAgent.wantsPlainReply(prompt.message))
+            reply = try await answerQuestion(prompt.question, plainReply: AboutAgent.plainReply(for: prompt.message, hasAttachments: !prompt.attachments.isEmpty))
             remember(user: prompt.message, assistant: reply)
             return "end_turn"
         } catch is CancellationError {
@@ -94,14 +94,14 @@ actor AgentSession {
     }
 
     /// The step loop, then the streamed answer. Returns the answer text.
-    private func answerQuestion(_ question: String, plainReply: Bool) async throws -> String {
+    private func answerQuestion(_ question: String, plainReply: AboutAgent.PlainReply?) async throws -> String {
         var ledger = EvidenceLedger()
         let keywords = FileTools.keywords(question)
         let listing = topLevel()
         var steps = 0
         var nudged = false
         var repeats = 0
-        var chat = plainReply
+        var chat = plainReply != nil
         var cutShort = false
 
         loop: while !chat {
@@ -151,7 +151,7 @@ actor AgentSession {
             }
         }
 
-        let instructions = chat ? OnDeviceModel.chatInstructions(about: about) : OnDeviceModel.answerInstructions
+        let instructions = chat ? OnDeviceModel.chatInstructions(about: plainReply == .aboutAgent ? about : nil) : OnDeviceModel.answerInstructions
         var text = try await write(instructions: instructions, question: question, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let fallback = "_The on-device model returned no answer. Try rephrasing or asking a narrower question._"

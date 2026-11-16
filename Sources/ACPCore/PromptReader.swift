@@ -28,9 +28,10 @@ public struct UserPrompt: Sendable, Equatable {
 }
 
 public enum PromptReader {
-    /// Tag names that wrap the person's own words.
-    static let messageTags = ["user_query", "user-query", "userquery", "query", "user_message", "user-message",
-                              "user_request", "user-request", "request", "question", "message", "prompt", "input", "user"]
+    /// Tag names clients use to wrap the person's own words. Only read in an over-long single block, so a tag the
+    /// person typed (`<input>`, `<message>`) is never taken for one.
+    static let messageTags = ["user_query", "user-query", "userquery", "user_message", "user-message",
+                              "user_request", "user-request"]
     /// A last paragraph longer than this is not treated as the message on its own.
     static let paragraphLimit = 600
 
@@ -60,46 +61,38 @@ public enum PromptReader {
             }
         }
 
-        // Tagged sections: a message tag holds the person's words; any other long tagged section is context.
-        var tagged: String?
-        var tagNames: [String] = []
-        var untagged: [String] = []
-        for text in texts {
-            var rest = text
-            for section in sections(in: text) {
-                tagNames.append(section.name)
-                if messageTags.contains(section.name.lowercased()) {
-                    tagged = section.body
-                    rest = rest.replacingOccurrences(of: section.whole, with: "")
-                } else if section.body.count > 200 {
-                    dropped += section.whole.count
-                    rest = rest.replacingOccurrences(of: section.whole, with: "")
-                }
-            }
-            let trimmed = rest.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { untagged.append(trimmed) }
-        }
-
-        var message: String
+        let nonEmpty = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var message = nonEmpty.last ?? ""
         var keptLast = false
-        if let tagged, !tagged.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            dropped += untagged.reduce(0) { $0 + $1.count }
-            message = tagged
-        } else {
-            message = untagged.joined(separator: "\n\n")
-            if message.isEmpty { message = texts.last ?? "" }
-            if message.count > cap {
-                // Too long to use whole. The words that ask something come last: a separate short last block,
-                // or else the last paragraph.
-                let pieces = untagged.count > 1 ? untagged : paragraphs(message)
-                if let last = pieces.last, last.count <= paragraphLimit, pieces.count > 1 {
-                    dropped += message.count - last.count
-                    message = last
-                    // Earlier separate blocks are the client's context, dropped quietly. Only cutting the
-                    // person's own block down to its last paragraph is worth a note.
-                    keptLast = untagged.count == 1
+        var tagNames: [String] = []
+        if nonEmpty.count > 1 {
+            // Several text blocks: the person's words come last, and what came before is the client's context.
+            dropped += nonEmpty.dropLast().reduce(0) { $0 + $1.count }
+        } else if message.count > cap {
+            // One block too long to use whole. A client may have wrapped its context, or the person's words, in
+            // tags; failing that, the words that ask something come last.
+            let original = message.count
+            var rest = message
+            var tagged: String?
+            for section in sections(in: message) {
+                tagNames.append(section.name)
+                if messageTags.contains(section.name.lowercased()), !section.body.isEmpty {
+                    tagged = section.body
+                } else if section.body.count > 200 {
+                    rest = rest.replacingOccurrences(of: section.whole, with: "")
                 }
             }
+            rest = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let tagged {
+                message = tagged
+            } else if !rest.isEmpty {
+                message = rest
+            }
+            if message.count > cap, let last = paragraphs(message).last, last.count <= paragraphLimit, last.count < message.count {
+                message = last
+                keptLast = true
+            }
+            dropped += original - message.count
         }
         message = message.trimmingCharacters(in: .whitespacesAndNewlines)
         var truncated = false

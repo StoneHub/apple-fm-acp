@@ -246,7 +246,9 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
     for message in [
         "are you offline?", "Are you running locally right now?", "What model are you?", "which model is this",
         "who are you", "Do you need the internet?", "What’s your name?", "is your model apple intelligence?",
-        "Are you an on-device LLM?", "how big is your context window", "do you send my code to the cloud?"
+        "Are you an on-device LLM?", "how big is your context window", "do you send my code to the cloud?",
+        "Is this running on Apple Intelligence?", "which AFM tier?", "are you AFM?", "what tier are you?",
+        "do you collect telemetry?", "which model tier are you running?", "What model is this?", "do you phone home?"
     ] {
         #expect(AboutAgent.isAboutAgent(message), "\(message)")
     }
@@ -256,7 +258,16 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
     for message in [
         "How does the app handle offline mode?", "Where is the model defined?", "Can you find where offline sync is handled?",
         "Which file loads the Core ML model?", "Where is AppleFMClient defined?", "What does the README say about the network layer?",
-        "Show me the function that checks if you are online", "How often does TailOps refresh Fleet health?"
+        "Show me the function that checks if you are online", "How often does TailOps refresh Fleet health?",
+        // Phrasings the first council round found misrouted.
+        "Can you explain the User model?", "Can you summarize how the network layer works?", "Could you describe the local cache?",
+        "How do you count tokens?", "Can you tell me how cloud sync works?", "Do you know how the local cache is invalidated?",
+        "is this local variable ever mutated?", "is this localized?", "Does this send a notification when sync fails?",
+        "What model is this view bound to?", "how much context does PromptReader keep?", "how much context does the parser keep?",
+        "does the app phone home?", "where do you send analytics?", "what are your thoughts on Agent.swift?",
+        "what can you do about the crash in Parser?", "can you explain how tokens are refreshed in the auth module?",
+        "what model do you use for users in the database?", "Which model stores sessions?", "can you tell me where the model is loaded?",
+        "how do you handle being offline in this app?", "what does the network layer do?"
     ] {
         #expect(!AboutAgent.isAboutAgent(message), "\(message)")
     }
@@ -277,11 +288,14 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
 
 @Test func smallTalkGetsAPlainReply() {
     for message in ["Hey?", "hi", "Hello there!", "thanks!", "Thank you so much", "good morning", "how's it going?", "?", "ok cool"] {
-        #expect(AboutAgent.wantsPlainReply(message), "\(message)")
+        #expect(AboutAgent.plainReply(for: message) == .smallTalk, "\(message)")
     }
-    for message in ["hey, where is main defined?", "Hi, what does Package.swift build?", "thanks, now find the tests", "hello world function"] {
+    for message in ["hey, where is main defined?", "Hi, what does Package.swift build?", "thanks, now find the tests", "hello world function",
+                    "is it up?", "Is it home?", "yes please", "no", "sure", "how is it going to build?"] {
         #expect(!AboutAgent.isSmallTalk(message), "\(message)")
     }
+    #expect(AboutAgent.plainReply(for: "", hasAttachments: true) == nil)
+    #expect(AboutAgent.plainReply(for: "What model are you?") == .aboutAgent)
 }
 
 private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .string(s)]) }
@@ -307,6 +321,25 @@ private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid G
     #expect(wrapped.shape.contains("instructions") && !wrapped.shape.contains("Liquid"))
     let query = PromptReader.read([text("<context>\(xcodeGuidance)</context><user_query>Hey?</user_query>")], cap: 3_840)
     #expect(query.message == "Hey?")
+}
+
+@Test func aShortContextBlockBeforeTheMessageIsStillDropped() {
+    let prompt = PromptReader.read([text(String(xcodeGuidance.prefix(2_000))), text("Hey?")], cap: 3_840)
+    #expect(prompt.message == "Hey?" && !prompt.keptLastParagraph && !prompt.truncated)
+}
+
+@Test func aLongMessageAfterContextKeepsThePersonsWords() {
+    let question = String(repeating: "error: something failed here. ", count: 25) + "why?"
+    let prompt = PromptReader.read([text(xcodeGuidance), text(question)], cap: 3_840)
+    #expect(prompt.message == question && !prompt.truncated)
+}
+
+@Test func tagsThePersonTypedAreLeftAlone() {
+    for message in ["Why does <input>hello</input> render empty?", "What does the <prompt>thanks</prompt> tag do in templates.xml?",
+                    "<div class=\"row\">\(String(repeating: "<span>cell</span>", count: 20))</div>\nWhy is this div not centered?"] {
+        let prompt = PromptReader.read([text(message)], cap: 3_840)
+        #expect(prompt.message == message && prompt.droppedCharacters == 0, "\(message)")
+    }
 }
 
 @Test func embeddedFilesBecomePathsNotText() {
