@@ -47,6 +47,30 @@ public enum AboutAgent {
         })
     }
 
+    /// Words that make up greetings, thanks and other small talk.
+    static let smallTalkWords: Set<String> = [
+        "hey", "heya", "hi", "hiya", "hello", "helo", "yo", "sup", "howdy", "greetings", "there", "again", "all",
+        "thanks", "thank", "thx", "ty", "cheers", "please", "ok", "okay", "k", "cool", "nice", "great", "awesome",
+        "good", "morning", "afternoon", "evening", "night", "bye", "goodbye", "later", "see", "ya", "you", "u",
+        "how", "how's", "are", "r", "is", "it", "going", "doing", "what's", "whats", "up", "test", "testing", "ping",
+        "anyone", "home", "lol", "hmm", "so", "well", "oh", "ah", "wow", "yes", "no", "yep", "nope", "sure", "much"
+    ]
+
+    /// True when `message` is a greeting, thanks or other small talk with nothing to look up.
+    public static func isSmallTalk(_ message: String) -> Bool {
+        let words = message.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            .components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'")).inverted)
+            .filter { !$0.isEmpty }
+        // A message with no words at all ("?", "...") has nothing to search for either.
+        guard words.count <= 6 else { return false }
+        return words.allSatisfy(smallTalkWords.contains)
+    }
+
+    /// True when the message should get a plain reply instead of a project search.
+    public static func wantsPlainReply(_ message: String) -> Bool {
+        isSmallTalk(message) || isAboutAgent(message)
+    }
+
     /// Facts the model is given when it talks about itself.
     public static func facts(contextTokens: Int, version: String, client: String?) -> String {
         let host = client.map { " inside \($0)" } ?? ""

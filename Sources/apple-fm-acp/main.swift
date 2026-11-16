@@ -50,26 +50,6 @@ final class Sessions: @unchecked Sendable {
 let writer = StdoutWriter()
 let sessions = Sessions()
 
-/// Text the model sees for a prompt. Text blocks pass through; file references become a path it can read with tools.
-func promptText(_ blocks: [JSONValue]) -> String {
-    blocks.compactMap { block -> String? in
-        switch block["type"]?.stringValue {
-        case "text":
-            return block["text"]?.stringValue
-        case "resource_link":
-            guard let uri = block["uri"]?.stringValue else { return nil }
-            return "[Attached file: \(URL(string: uri)?.path ?? uri)]"
-        case "resource":
-            let resource = block["resource"]
-            let uri = resource?["uri"]?.stringValue ?? "attachment"
-            guard let text = resource?["text"]?.stringValue else { return "[Attached file: \(uri)]" }
-            return "[Attached file: \(uri)]\n\(text.prefix(3_000))"
-        default:
-            return nil
-        }
-    }.joined(separator: "\n")
-}
-
 func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentSession {
     guard let cwd = params["cwd"]?.stringValue else { throw AgentError("cwd is required", code: JSONRPC.invalidParams) }
     let workspace: Workspace
@@ -117,11 +97,13 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
             guard let sessionId = params["sessionId"]?.stringValue, let session = sessions.get(sessionId) else {
                 throw AgentError("Unknown session", code: JSONRPC.invalidParams)
             }
-            let text = promptText(params["prompt"]?.arrayValue ?? [])
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let prompt = PromptReader.read(params["prompt"]?.arrayValue ?? [], cap: Budget.characters(forTokens: Budget.questionTokens))
+            // Block kinds, sizes and tag names only, so a client's prompt layout can be seen without its content.
+            log("prompt in session \(sessionId): \(prompt.shape)")
+            guard !prompt.message.isEmpty || !prompt.attachments.isEmpty else {
                 throw AgentError("The prompt has no text. The on-device model only takes text.", code: JSONRPC.invalidParams)
             }
-            let stopReason = try await session.prompt(text)
+            let stopReason = try await session.prompt(prompt)
             writer.send(JSONRPC.result(id: id, ["stopReason": .string(stopReason)]))
         default:
             writer.send(JSONRPC.error(id: id, code: JSONRPC.methodNotFound, message: "Method not found: \(method)"))

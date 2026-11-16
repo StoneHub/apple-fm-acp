@@ -31,6 +31,12 @@ hit. So the loop lives in the harness, and the model is asked small, separate qu
 A question about the agent itself ("are you offline?", "what model are you?") skips the search and gets a
 plain reply from facts the harness supplies: Apple's on-device model, running offline on this Mac, its context size,
 the client it runs in, and what it cannot do. Otherwise the loop would search the project for "offline".
+Greetings and thanks ("Hey?", "thanks!") get a plain reply the same way.
+
+Clients attach their own context to a prompt: Xcode adds its guidance, and any client can embed files. Only the
+person's words go to the model. Embedded and linked files become paths the tools can open, long tagged sections
+and long text blocks before the message are dropped, and stderr logs the prompt's shape (block kinds, sizes and
+tag names, never content) so a new client's layout can be checked.
 
 A file too large to show whole is read by chunked extraction: about 1,500 tokens at a time, each chunk in its
 own tool-less model call that returns the lines relevant to the question. Every returned line is checked against
@@ -75,8 +81,9 @@ macOS 27 on Apple silicon with Apple Intelligence turned on, and Xcode 27 to bui
 ```sh
 swift build -c release
 swift test                              # framing, path confinement, secret refusal, search, chunker, ledger
-python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, 22 checks
-python3 -I scripts/acp.py eval          # real model: 14 questions on local repositories, prints a score
+python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, 24 checks
+python3 -I scripts/acp.py eval          # real model: 18 questions on local repositories, prints a score
+scripts/mac-check.sh                    # all four above in one command
 
 mkdir -p ~/.local/bin
 cp .build/release/apple-fm-acp ~/.local/bin/apple-fm-acp
@@ -92,7 +99,7 @@ apple-fm-acp --digest FILE "a question"           # show chunked extraction on o
 
 ## Eval
 
-`eval/questions.json` holds 14 questions (12 about the author's own repositories, 2 about the agent itself) with a pattern each answer must
+`eval/questions.json` holds 18 questions (13 about the author's own repositories, 5 about the agent itself or small talk, three of them behind the kind of context Xcode attaches) with a pattern each answer must
 match, including two an earlier trial got wrong and two whose answer sits deep in a large file. Results on
 2026-11-15, macOS 27.2, M5 Pro:
 

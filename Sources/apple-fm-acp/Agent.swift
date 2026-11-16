@@ -35,9 +35,9 @@ actor AgentSession {
     }
 
     /// Run one prompt turn and return the ACP stop reason.
-    func prompt(_ text: String) async throws -> String {
+    func prompt(_ prompt: UserPrompt) async throws -> String {
         guard running == nil else { throw AgentError("This session is already answering a prompt.", code: JSONRPC.invalidRequest) }
-        let task = Task { try await self.turn(text) }
+        let task = Task { try await self.turn(prompt) }
         running = task
         defer { running = nil }
         return try await task.value
@@ -58,19 +58,22 @@ actor AgentSession {
 
     // MARK: the turn
 
-    private func turn(_ rawText: String) async throws -> String {
+    private func turn(_ prompt: UserPrompt) async throws -> String {
         if let notice = pendingNotice { emit(notice); pendingNotice = nil }
         if let problem = ModelAvailability.problem() { emit(problem); return "end_turn" }
-        var question = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let questionCap = Budget.characters(forTokens: Budget.questionTokens)
-        if question.count > questionCap {
-            question = String(question.prefix(questionCap))
-            emit("_Your message was longer than the on-device model can take, so only the first \(questionCap) characters were used._\n\n")
+        // Context the client attached on its own (Xcode's guidance, embedded files) is dropped quietly; only the
+        // person's own words being cut gets a note.
+        if prompt.keptLastParagraph {
+            emit("_Your message was longer than the on-device model can take, so only its last paragraph was used._\n\n")
+        } else if prompt.truncated {
+            emit("_Your message was longer than the on-device model can take, so only the first \(prompt.message.count) characters were used._\n\n")
         }
         var reply = ""
         do {
-            reply = try await answerQuestion(question)
-            remember(user: question, assistant: reply)
+            // Greetings and questions about the agent get a plain reply: searching the project for "hey" or
+            // "offline" answers from whatever those files happen to say.
+            reply = try await answerQuestion(prompt.question, plainReply: AboutAgent.wantsPlainReply(prompt.message))
+            remember(user: prompt.message, assistant: reply)
             return "end_turn"
         } catch is CancellationError {
             return "cancelled"
@@ -90,16 +93,14 @@ actor AgentSession {
     }
 
     /// The step loop, then the streamed answer. Returns the answer text.
-    private func answerQuestion(_ question: String) async throws -> String {
+    private func answerQuestion(_ question: String, plainReply: Bool) async throws -> String {
         var ledger = EvidenceLedger()
         let keywords = FileTools.keywords(question)
         let listing = topLevel()
         var steps = 0
         var nudged = false
         var repeats = 0
-        // A question about the agent itself goes straight to a plain reply: searching the project for "offline"
-        // or "model" answers from whatever those files say.
-        var chat = AboutAgent.isAboutAgent(question)
+        var chat = plainReply
         var cutShort = false
 
         loop: while !chat {

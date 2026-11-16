@@ -271,3 +271,54 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
     #expect(facts.contains("cannot switch to a larger one"))
     #expect(!AboutAgent.facts(contextTokens: 4_096, version: "0.2.0", client: nil).contains("inside"))
 }
+
+// MARK: Small talk and what clients attach
+
+@Test func smallTalkGetsAPlainReply() {
+    for message in ["Hey?", "hi", "Hello there!", "thanks!", "Thank you so much", "good morning", "how's it going?", "?", "ok cool"] {
+        #expect(AboutAgent.wantsPlainReply(message), "\(message)")
+    }
+    for message in ["hey, where is main defined?", "Hi, what does Package.swift build?", "thanks, now find the tests", "hello world function"] {
+        #expect(!AboutAgent.isSmallTalk(message), "\(message)")
+    }
+}
+
+private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .string(s)]) }
+private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid Glass where it fits. Use RestorableState when it helps. ", count: 60)
+
+@Test func aSeparateShortBlockAfterLongContextIsTheMessage() {
+    let prompt = PromptReader.read([text(xcodeGuidance), text("Hey?")], cap: 3_840)
+    #expect(prompt.message == "Hey?")
+    #expect(prompt.droppedCharacters >= xcodeGuidance.count - 1)
+    #expect(prompt.keptLastParagraph && !prompt.truncated)
+}
+
+@Test func theLastParagraphOfAnOverlongBlockIsTheMessage() {
+    let prompt = PromptReader.read([text(xcodeGuidance + "\n\nHey?")], cap: 3_840)
+    #expect(prompt.message == "Hey?")
+}
+
+@Test func taggedContextIsDroppedAndTaggedMessagesKept() {
+    let wrapped = PromptReader.read([text("<instructions>\(xcodeGuidance)</instructions>\nWhat model are you?")], cap: 3_840)
+    #expect(wrapped.message == "What model are you?")
+    #expect(!wrapped.keptLastParagraph)
+    #expect(wrapped.shape.contains("instructions") && !wrapped.shape.contains("Liquid"))
+    let query = PromptReader.read([text("<context>\(xcodeGuidance)</context><user_query>Hey?</user_query>")], cap: 3_840)
+    #expect(query.message == "Hey?")
+}
+
+@Test func embeddedFilesBecomePathsNotText() {
+    let resource: JSONValue = .object(["type": "resource", "resource": .object(["uri": "file:///Users/m/App/ContentView.swift", "text": .string(xcodeGuidance)])])
+    let prompt = PromptReader.read([resource, text("What does this view show?")], cap: 3_840)
+    #expect(prompt.message == "What does this view show?")
+    #expect(prompt.attachments == ["/Users/m/App/ContentView.swift"])
+    #expect(prompt.question.contains("(Attached: /Users/m/App/ContentView.swift)"))
+}
+
+@Test func anOrdinaryMessagePassesThroughWhole() {
+    let prompt = PromptReader.read([text("  Where is AppleFMClient defined?  ")], cap: 3_840)
+    #expect(prompt.message == "Where is AppleFMClient defined?")
+    #expect(prompt.droppedCharacters == 0 && !prompt.truncated && !prompt.keptLastParagraph)
+    let long = PromptReader.read([text(String(repeating: "word ", count: 2_000))], cap: 3_840)
+    #expect(long.truncated && long.message.count == 3_840)
+}

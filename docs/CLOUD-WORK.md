@@ -11,8 +11,8 @@ An ACP agent backed by Apple's on-device model. The README covers what it does a
 | Work | Cloud proof | Proved later on the Mac |
 | --- | --- | --- |
 | `ACPCore` logic, `scripts/acp.py`, docs, `eval/questions.json` | Scratch-package `ACPCoreTests`, `python3 -I -m py_compile scripts/acp.py`, `git diff --check` | `swift test` |
-| The agent loop, model calls, streaming, ACP methods | Careful source review; uncompiled | `swift build -c release`, `python3 -I scripts/acp.py e2e` (22 checks) |
-| Answer quality | None | `python3 -I scripts/acp.py eval` (14 questions; reports a score, failures listed) |
+| The agent loop, model calls, streaming, ACP methods | Careful source review; uncompiled | `swift build -c release`, `python3 -I scripts/acp.py e2e` (24 checks) |
+| Answer quality | None | `python3 -I scripts/acp.py eval` (18 questions; reports a score, failures listed) |
 | Install to `~/.local/bin`, T3 Code or Xcode setup | None | Monroe's Mac |
 
 The e2e and eval runs need the real model and Monroe's local repositories, so they are Mac-only. Never report an eval score you did not run.
