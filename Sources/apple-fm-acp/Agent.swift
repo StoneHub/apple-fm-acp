@@ -73,7 +73,12 @@ actor AgentSession {
         do {
             // Greetings and questions about the agent get a plain reply: searching the project for "hey" or
             // "offline" answers from whatever those files happen to say.
-            let question = prompt.question(opening: { path in (try? self.workspace.resolve(path)) != nil })
+            // An embedded file the tools cannot reach is quoted, within what is left of the message budget. Secret
+            // files are never quoted, as the tools would refuse them too.
+            let questionCap = Budget.characters(forTokens: Budget.questionTokens)
+            let question = prompt.question(quoting: { path in
+                do { _ = try self.workspace.resolve(path); return false } catch WorkspaceError.secret { return false } catch { return true }
+            }, budget: max(0, questionCap - prompt.message.count))
             reply = try await answerQuestion(question, plainReply: AboutAgent.plainReply(for: prompt.message, hasAttachments: !prompt.attachments.isEmpty))
             remember(user: prompt.message, assistant: reply)
             return "end_turn"

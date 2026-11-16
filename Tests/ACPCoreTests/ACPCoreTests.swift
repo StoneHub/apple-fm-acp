@@ -379,8 +379,14 @@ private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid G
 @Test func embeddedFilesTheToolsCannotOpenAreQuoted() {
     let resource: JSONValue = .object(["type": "resource", "resource": .object(["uri": "file:///elsewhere/Outside.swift", "text": "func secretSauce() -> Int { return 4217 }"])])
     let prompt = PromptReader.read([text("What number does secretSauce return?"), resource], cap: 3_840)
-    #expect(prompt.question(opening: { _ in false }).contains("return 4217"))
-    #expect(!prompt.question(opening: { _ in true }).contains("return 4217"))
+    #expect(prompt.question(quoting: { _ in true }, budget: 3_000).contains("return 4217"))
+    #expect(!prompt.question(quoting: { _ in false }, budget: 3_000).contains("return 4217"))
+    #expect(!prompt.question.contains("return 4217"))
+    let big = String(repeating: "x", count: 3_000)
+    let two = PromptReader.read([text("Compare these."),
+        .object(["type": "resource", "resource": .object(["uri": "file:///o/A.swift", "text": .string(big)])]),
+        .object(["type": "resource", "resource": .object(["uri": "file:///o/B.swift", "text": .string(big)])])], cap: 3_840)
+    #expect(two.question(quoting: { _ in true }, budget: 3_000).count < 3_200)
 }
 
 @Test func unencodedFileURIsBecomePaths() {

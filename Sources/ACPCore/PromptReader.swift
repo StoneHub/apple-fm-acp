@@ -23,15 +23,19 @@ public struct UserPrompt: Sendable, Equatable {
     public var embeddedText: [String: String] = [:]
 
     /// The text the step loop works from: the message, plus the attached files it may open.
-    public var question: String { question(opening: { _ in true }) }
+    public var question: String { question(quoting: { _ in false }, budget: 0) }
 
-    /// The message plus attachments. An embedded file `canOpen` rejects (outside the project, or not a file) is
-    /// quoted, up to 3,000 characters, since the tools could not read it.
-    public func question(opening canOpen: (String) -> Bool) -> String {
+    /// The message plus attachments. Embedded files `shouldQuote` picks (ones the tools cannot open) are quoted in
+    /// order, sharing `budget` characters in all, so the question stays within what the model can take.
+    public func question(quoting shouldQuote: (String) -> Bool, budget: Int) -> String {
         guard !attachments.isEmpty else { return message }
         var text = message + "\n(Attached: " + attachments.prefix(5).joined(separator: ", ") + ")"
-        for path in attachments.prefix(5) where !canOpen(path) {
-            if let excerpt = embeddedText[path] { text += "\n[Attached file: \(path)]\n" + excerpt }
+        var left = budget
+        for path in attachments.prefix(5) where left > 0 && shouldQuote(path) {
+            guard let excerpt = embeddedText[path] else { continue }
+            let quoted = String(excerpt.prefix(left))
+            text += "\n[Attached file: \(path)]\n" + quoted
+            left -= quoted.count
         }
         return text
     }
