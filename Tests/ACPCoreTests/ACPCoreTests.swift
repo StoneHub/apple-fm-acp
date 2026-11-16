@@ -389,6 +389,13 @@ private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid G
     #expect(two.question(quoting: { _ in true }, budget: 3_000).count < 3_200)
 }
 
+@Test func secretPathsAreRecognizedWhetherInsideTheProjectOrNot() {
+    // Agent.swift skips quoting these embedded files.
+    #expect(SecretFiles.isSecret("/Users/m/Project/.env"))
+    #expect(SecretFiles.isSecret("/Users/m/.aws/credentials"))
+    #expect(!SecretFiles.isSecret("/Users/m/Elsewhere/Outside.swift"))
+}
+
 @Test func unencodedFileURIsBecomePaths() {
     #expect(PromptReader.displayPath("file:///My Project/a.swift") == "/My Project/a.swift")
     #expect(PromptReader.displayPath("file:///p/a%20b.swift") == "/p/a b.swift")
