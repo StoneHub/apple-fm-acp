@@ -62,15 +62,17 @@ public enum PromptReader {
         }
 
         let nonEmpty = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        // A file mention between text blocks means the person's text was split around it ("Explain ", @file, " in detail").
+        let splitAroundFiles = kinds.dropFirst().dropLast().contains { $0 == "link" || $0.hasPrefix("resource") }
         var message = nonEmpty.last ?? ""
         var keptLast = false
         var tagNames: [String] = []
         if nonEmpty.count > 1 {
-            // Several text blocks. A long block before the last is the client's context; short ones are the
-            // person's words split around file mentions ("Explain ", @file, " in detail") and are kept in order.
-            let context = nonEmpty.dropLast().filter { $0.count > paragraphLimit }
-            dropped += context.reduce(0) { $0 + $1.count }
-            message = nonEmpty.dropLast().filter { $0.count <= paragraphLimit }.joined(separator: " ")
+            // Several text blocks. The last holds the person's words and earlier ones are the client's context,
+            // unless the text was split around file mentions: then the short pieces are kept in order.
+            let kept = splitAroundFiles ? nonEmpty.dropLast().filter { $0.count <= paragraphLimit } : []
+            dropped += nonEmpty.dropLast().reduce(0) { $0 + $1.count } - kept.reduce(0) { $0 + $1.count }
+            message = kept.joined(separator: " ")
             message += (message.isEmpty ? "" : " ") + nonEmpty.last!
         } else if message.count > cap {
             // One block too long to use whole. A client may have wrapped its context, or the person's words, in

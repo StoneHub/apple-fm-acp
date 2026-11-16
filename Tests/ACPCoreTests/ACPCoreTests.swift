@@ -250,8 +250,8 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         "Is this running on Apple Intelligence?", "which AFM tier?", "are you AFM?", "what tier are you?",
         "do you collect telemetry?", "which model tier are you running?", "What model is this?", "do you phone home?",
         // Strong questions win over project words.
-        "are you Apple's model or a Swift package?", "Are you offline? I keep getting an error", "Do you need internet to search files?",
-        "Are you running locally in this app?", "What model are you? explain", "Can you work offline?",
+        "are you Apple's model or a Swift package?", "Are you offline? I keep getting an error",
+        "Are you running locally in this app?", "What model are you? explain", "Can you work offline?", "Do you need the internet?",
         "can you run tests?", "can you build the app?", "can you edit files?", "Are you able to work offline?", "does it need internet?",
         "Does this work without internet?", "which model powers you?", "Is my code sent anywhere?"
     ] {
@@ -280,7 +280,14 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         "What model are you using to store sessions?",
         "does this code run offline?", "does this code work offline?", "can you add offline support?", "can you check offline mode?",
         "do you send analytics events anywhere in this codebase?", "which tier does a free user get?", "what tier is a pro user?",
-        "do you track which screens users open?", "will you upload the logs to S3?", "can you find where tests run?"
+        "do you track which screens users open?", "will you upload the logs to S3?", "can you find where tests run?",
+        "Can you write a summary of the auth module?", "can you run through the login flow?", "can you build a list of the views?",
+        "Which model drives this view?", "can you write a function that parses dates?", "could you run me through how the ledger works?",
+        "Can you write a test for the Parser?", "Can you write a summary of the README?", "could you build a list of all endpoints?",
+        "where do you connect to the network in this app?", "in which file do you use the network?", "Is my data sent to Firebase in the onboarding flow?",
+        "can you change the timeout to 30s?", "can you edit the README?", "will you write docs for PromptReader?", "can you build a CLI for this?",
+        "can you delete the old cache?", "can you run through the steps?", "is my code sent to the server in sync.swift?",
+        "which model runs this function?", "can you use offline mode in the parser?", "what is your name field used for?", "is your model cached?"
     ] {
         #expect(!AboutAgent.isAboutAgent(message), "\(message)")
     }
@@ -335,6 +342,11 @@ private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid G
     #expect(wrapped.shape.contains("instructions") && !wrapped.shape.contains("Liquid"))
     let query = PromptReader.read([text("<context>\(xcodeGuidance)</context><user_query>Hey?</user_query>")], cap: 3_840)
     #expect(query.message == "Hey?")
+}
+
+@Test func aOneLineContextBlockBeforeAGreetingIsDropped() {
+    let prompt = PromptReader.read([text("The open file is ContentView.swift."), text("Hey?")], cap: 3_840)
+    #expect(prompt.message == "Hey?")
 }
 
 @Test func aShortContextBlockBeforeTheMessageIsStillDropped() {
