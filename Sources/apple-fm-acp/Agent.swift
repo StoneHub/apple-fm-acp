@@ -28,7 +28,8 @@ actor AgentSession {
         self.id = id
         self.workspace = workspace
         self.writer = writer
-        self.about = AboutAgent.facts(contextTokens: OnDeviceModel().contextSize(), version: version, client: client)
+        let model = OnDeviceModel()
+        self.about = AboutAgent.facts(contextTokens: model.contextSize(), variant: model.variantName(), version: version, client: client)
         self.pendingNotice = restored
             ? "_The on-device agent does not keep conversations across restarts, so this continues without the earlier context._\n\n"
             : nil

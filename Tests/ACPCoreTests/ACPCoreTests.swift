@@ -263,13 +263,14 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
 }
 
 @Test func agentFactsNameTheModelOfflineUseAndLimits() {
-    let facts = AboutAgent.facts(contextTokens: 8_192, version: "0.2.0", client: "T3 Code")
+    let facts = AboutAgent.facts(contextTokens: 8_192, variant: "AFM 3 Core Advanced", version: "0.2.0", client: "T3 Code")
     #expect(facts.contains("Apple's on-device foundation model"))
     #expect(facts.contains("work offline"))
     #expect(facts.contains("8192 tokens"))
     #expect(facts.contains("inside T3 Code"))
-    #expect(facts.contains("cannot switch to a larger one"))
-    #expect(!AboutAgent.facts(contextTokens: 4_096, version: "0.2.0", client: nil).contains("inside"))
+    #expect(facts.contains("AFM 3 Core Advanced"))
+    #expect(facts.contains("cannot switch to a larger or cloud model"))
+    #expect(!AboutAgent.facts(contextTokens: 4_096, variant: nil, version: "0.2.0", client: nil).contains("inside"))
 }
 
 // MARK: Small talk and what clients attach

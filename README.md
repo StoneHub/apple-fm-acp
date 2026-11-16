@@ -29,7 +29,7 @@ hit. So the loop lives in the harness, and the model is asked small, separate qu
 4. The model writes the answer from the collected findings, streamed.
 
 A question about the agent itself ("are you offline?", "what model are you?") skips the search and gets a
-plain reply from facts the harness supplies: Apple's on-device model, running offline on this Mac, its context size,
+plain reply from facts the harness supplies: Apple's on-device model and the tier this Mac runs, running offline on this Mac, its context size,
 the client it runs in, and what it cannot do. Otherwise the loop would search the project for "offline".
 Greetings and thanks ("Hey?", "thanks!") get a plain reply the same way.
 
@@ -63,8 +63,9 @@ the file, so the digest holds only text that is really there.
 ## Limits
 
 - One small model: `SystemLanguageModel.default`, 8,192 tokens. Expect about 10 seconds per question.
-- Apps can't choose a bigger on-device model: there is one system model, and macOS decides which version a Mac
-  runs. Apple's larger model (32K tokens, `PrivateCloudComputeLanguageModel` in the macOS 27 SDK) runs on Private
+- Apps can't choose a bigger on-device model. macOS 27 ships two tiers, "AFM 3 Core" and "AFM 3 Core Advanced",
+  and picks one from the Mac's hardware; `SystemLanguageModel.default.variant` reports which, read-only. An M5 Pro
+  with 64 GB gets Core Advanced, still 8,192 tokens. The agent names its tier when asked. Apple's larger model (32K tokens, `PrivateCloudComputeLanguageModel` in the macOS 27 SDK) runs on Private
   Cloud Compute, so it needs the internet, an entitlement Apple grants on application, and counts against a daily
   per-user quota. This agent doesn't use it.
 - Between questions it remembers only a short recap of the last three turns. Nothing survives a restart;
