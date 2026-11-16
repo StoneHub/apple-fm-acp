@@ -291,12 +291,13 @@ private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid G
     let prompt = PromptReader.read([text(xcodeGuidance), text("Hey?")], cap: 3_840)
     #expect(prompt.message == "Hey?")
     #expect(prompt.droppedCharacters >= xcodeGuidance.count - 1)
-    #expect(prompt.keptLastParagraph && !prompt.truncated)
+    #expect(!prompt.keptLastParagraph && !prompt.truncated)
 }
 
 @Test func theLastParagraphOfAnOverlongBlockIsTheMessage() {
     let prompt = PromptReader.read([text(xcodeGuidance + "\n\nHey?")], cap: 3_840)
     #expect(prompt.message == "Hey?")
+    #expect(prompt.keptLastParagraph)
 }
 
 @Test func taggedContextIsDroppedAndTaggedMessagesKept() {

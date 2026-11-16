@@ -95,7 +95,9 @@ public enum PromptReader {
                 if let last = pieces.last, last.count <= paragraphLimit, pieces.count > 1 {
                     dropped += message.count - last.count
                     message = last
-                    keptLast = true
+                    // Earlier separate blocks are the client's context, dropped quietly. Only cutting the
+                    // person's own block down to its last paragraph is worth a note.
+                    keptLast = untagged.count == 1
                 }
             }
         }
