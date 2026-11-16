@@ -13,23 +13,28 @@ public enum AboutAgent {
         #"^(so |ok |and )?what are (you|u)\s*[?.!]*$"#,
         #"\bwho (made|built|created|trained) (you|u)\b"#,
         #"\b(what|which) (ai |language |model |afm )?(model|llm|ai|tier|version)( of [a-z ]+)? (are|r) (you|u)( running| using| based on| exactly)?\s*([?.!]|$)"#,
-        #"\bare (you|u) (an? |the |running |using |working |still |really |fully |completely |connected to |just )*(offline|online|local|locally|on[- ]device|the internet|apple intelligence|afm|an? llm|apple's (model|llm|ai|on[- ]device|foundation))\b"#,
+        #"\bare (you|u) (an? |the |running |using |working |still |really |fully |completely |connected to |just |able to |able to work |able to run )*(offline|online|local|locally|on[- ]device|the internet|apple intelligence|afm|an? llm|apple's (model|llm|ai|on[- ]device|foundation))\b"#,
         #"(?<!how )(?<!why )(?<!when )\b(do|can|will|does|could) (you|u) (work|run|need|use|require|go|connect)( to)? (\w+ )?(offline|online|locally|on[- ]device|the internet|internet|the network|wi-?fi|the cloud)\b"#,
         #"\bhow (big|smart|large|capable) are (you|u)\b"#,
         #"\bwhat('s| is) your name\b"#,
         #"\bis your model\b"#,
+        #"\b(what|which) (model|llm|ai) (powers|runs|drives) (you|u|this)\b"#,
+        #"\bis my (code|data|project|question|prompt)s? (sent|uploaded|shared)\b"#,
+        // What the agent can do, which a search cannot answer: "can you run tests?" gets "I can't run commands".
+        #"^(can|could|will) (you|u) (run|build|edit|write|change|modify|delete|execute|compile|commit|push|install|browse)\b[^?.!]{0,30}[?.!]*$"#,
     ].map { try! NSRegularExpression(pattern: $0) }
 
     /// Looser questions about the assistant, overruled when the message names project things. The model's own
     /// choice of a plain reply still gets the facts, so a miss here is not fatal.
     static let weakPatterns: [NSRegularExpression] = [
-        #"(?<!how )(?<!why )(?<!when )\b(do|does|will) (you|u) (ever )?(send|upload|collect|track|phone home)\b"#,
+        #"(?<!how )(?<!why )(?<!when )\b(do|does|will) (you|u) (ever )?(send|upload|share|collect|track) (anything|any data|telemetry|data|my (code|data|files|questions|prompts|project))?( anywhere| to (the cloud|apple|anyone|a server|the internet))?\s*[?.!]*$"#,
+        #"\b(do|does|will) (you|u|it|this) (ever )?phone home\s*[?.!]*$"#,
         #"\b(what|which) (ai |language )?(model|llm|ai|tier) (do|did) you (use|run)\s*([?.!]|$)"#,
         #"\b(what|which) (ai |language )?(model|llm|ai|tier) (is|are) (running|this)\s*[?.!]*$"#,
         #"\byour (model|llm|tier|context window|context size|limits|limitations)\b"#,
         #"\bwhat can (you|u) do\s*[?.!]*$"#,
         // Whole short questions about "this" or "it": the assistant, not a variable or view.
-        #"^(is|does) (this|it) (run|running|work|working|use|using) (\w+ )?(offline|locally|on[- ]device|apple intelligence|afm|without (the )?internet)\s*[?.!]*$"#,
+        #"^(is|does) (this|it) (run|running|work|working|use|using|need|needs) (\w+ )?(offline|locally|on[- ]device|apple intelligence|afm|without (the )?internet|(the )?internet)\s*[?.!]*$"#,
         #"^is (this|it) (apple intelligence|afm|on[- ]device|offline)\s*[?.!]*$"#,
         #"^(what|which) (afm tier|afm|tier)\s*[?.!]*$"#,
     ].map { try! NSRegularExpression(pattern: $0) }
@@ -39,7 +44,8 @@ public enum AboutAgent {
         "find", "where", "file", "files", "function", "method", "class", "struct", "enum", "protocol", "defined",
         "implement", "implemented", "handle", "handles", "handled", "search", "look", "read", "project", "repo",
         "readme", "explain", "module", "database", "app", "view", "variable", "layer", "cache", "auth", "sync",
-        "parser", "test", "tests", "crash", "bug", "error", "build", "package", "swift", "ts", "py", "js", "json"
+        "parser", "test", "tests", "crash", "bug", "error", "build", "package", "swift", "ts", "py", "js", "json",
+        "codebase", "support", "mode", "feature", "user", "users", "events", "logs"
     ]
 
     static func normalized(_ message: String) -> String {

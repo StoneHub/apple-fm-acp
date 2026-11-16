@@ -251,7 +251,9 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         "do you collect telemetry?", "which model tier are you running?", "What model is this?", "do you phone home?",
         // Strong questions win over project words.
         "are you Apple's model or a Swift package?", "Are you offline? I keep getting an error", "Do you need internet to search files?",
-        "Are you running locally in this app?", "What model are you? explain", "Can you work offline?"
+        "Are you running locally in this app?", "What model are you? explain", "Can you work offline?",
+        "can you run tests?", "can you build the app?", "can you edit files?", "Are you able to work offline?", "does it need internet?",
+        "Does this work without internet?", "which model powers you?", "Is my code sent anywhere?"
     ] {
         #expect(AboutAgent.isAboutAgent(message), "\(message)")
     }
@@ -275,7 +277,10 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         "Is this property private?", "Is this endpoint private?", "Does it store data locally?", "What tier is the user on?",
         "Which tier does the pricing page show?", "Can you trace the network requests?", "Do you see the internet permission in Info.plist?",
         "Would you share an example of a SwiftUI list?", "Do you need an API key for the Maps SDK?", "Does your context menu show Delete?",
-        "What model are you using to store sessions?"
+        "What model are you using to store sessions?",
+        "does this code run offline?", "does this code work offline?", "can you add offline support?", "can you check offline mode?",
+        "do you send analytics events anywhere in this codebase?", "which tier does a free user get?", "what tier is a pro user?",
+        "do you track which screens users open?", "will you upload the logs to S3?", "can you find where tests run?"
     ] {
         #expect(!AboutAgent.isAboutAgent(message), "\(message)")
     }
