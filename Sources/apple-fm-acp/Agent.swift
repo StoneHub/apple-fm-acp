@@ -151,7 +151,7 @@ actor AgentSession {
             }
         }
 
-        let instructions = chat ? OnDeviceModel.chatInstructions(about: plainReply == .aboutAgent ? about : nil) : OnDeviceModel.answerInstructions
+        let instructions = chat ? OnDeviceModel.chatInstructions(about: plainReply == .smallTalk ? nil : about) : OnDeviceModel.answerInstructions
         var text = try await write(instructions: instructions, question: question, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let fallback = "_The on-device model returned no answer. Try rephrasing or asking a narrower question._"

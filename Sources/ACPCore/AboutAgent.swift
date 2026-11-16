@@ -6,23 +6,32 @@ import Foundation
 /// and the answer then describes whatever those files say. The harness routes these questions to a plain reply
 /// that carries the facts below.
 public enum AboutAgent {
-    /// Patterns that ask about the assistant. Each ties the topic to "you", "your" or a whole short question, so
-    /// "Can you explain the User model?" or "is this local variable used?" stay with the step loop.
-    static let patterns: [NSRegularExpression] = [
-        #"\b(who|what) are you\b"#,
-        #"\bwho (made|built|created|trained) you\b"#,
-        #"\b(what|which) (ai |language |model |afm )?(model|llm|ai|tier|version)( of [a-z ]+)? (are|r) (you|u)\b"#,
-        #"\b(what|which) (ai |language )?(model|llm|ai|tier) (do|did) you (use|run)\b"#,
-        #"\b(what|which) (ai |language )?(model|llm|ai|tier) (is|are) (running|this|you)\s*[?.!]*$"#,
-        #"\bare (you|u) (an? |the |running |using |working |still |really |fully |completely |connected to )*(offline|online|local|locally|on[- ]device|private|connected|apple intelligence|afm|llm|ai|model|apple's)\b"#,
-        #"\b(do|can|will|does|could) you (\w+ ){0,2}(offline|online|locally|on[- ]device|the internet|internet|the network|wi-?fi|the cloud)\b"#,
-        #"\b(do|does|will|would) you (ever )?(send|upload|share|collect|track|phone home|need an? (account|api key|key))\b"#,
-        #"\byour (model|llm|context window|context size|context|tier|name|limits|limitations|version|privacy)\b"#,
-        #"\bhow (big|smart|large|capable) are you\b"#,
-        #"\bwhat can you do\s*[?.!]*$"#,
+    /// Explicit questions about the assistant. These win even when the message also names project things
+    /// ("Are you offline? I keep getting an error").
+    static let strongPatterns: [NSRegularExpression] = [
+        #"\bwho are (you|u)\b"#,
+        #"^(so |ok |and )?what are (you|u)\s*[?.!]*$"#,
+        #"\bwho (made|built|created|trained) (you|u)\b"#,
+        #"\b(what|which) (ai |language |model |afm )?(model|llm|ai|tier|version)( of [a-z ]+)? (are|r) (you|u)( running| using| based on| exactly)?\s*([?.!]|$)"#,
+        #"\bare (you|u) (an? |the |running |using |working |still |really |fully |completely |connected to |just )*(offline|online|local|locally|on[- ]device|the internet|apple intelligence|afm|an? llm|apple's (model|llm|ai|on[- ]device|foundation))\b"#,
+        #"(?<!how )(?<!why )(?<!when )\b(do|can|will|does|could) (you|u) (work|run|need|use|require|go|connect)( to)? (\w+ )?(offline|online|locally|on[- ]device|the internet|internet|the network|wi-?fi|the cloud)\b"#,
+        #"\bhow (big|smart|large|capable) are (you|u)\b"#,
+        #"\bwhat('s| is) your name\b"#,
+        #"\bis your model\b"#,
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    /// Looser questions about the assistant, overruled when the message names project things. The model's own
+    /// choice of a plain reply still gets the facts, so a miss here is not fatal.
+    static let weakPatterns: [NSRegularExpression] = [
+        #"(?<!how )(?<!why )(?<!when )\b(do|does|will) (you|u) (ever )?(send|upload|collect|track|phone home)\b"#,
+        #"\b(what|which) (ai |language )?(model|llm|ai|tier) (do|did) you (use|run)\s*([?.!]|$)"#,
+        #"\b(what|which) (ai |language )?(model|llm|ai|tier) (is|are) (running|this)\s*[?.!]*$"#,
+        #"\byour (model|llm|tier|context window|context size|limits|limitations)\b"#,
+        #"\bwhat can (you|u) do\s*[?.!]*$"#,
         // Whole short questions about "this" or "it": the assistant, not a variable or view.
-        #"^(is|does) (this|it) (\w+ ){0,2}(offline|on[- ]device|apple intelligence|afm|local|locally|private|the internet|the cloud)\s*[?.!]*$"#,
-        #"^(what|which) (afm )?(tier|afm)\b[^?]{0,30}\??$"#,
+        #"^(is|does) (this|it) (run|running|work|working|use|using) (\w+ )?(offline|locally|on[- ]device|apple intelligence|afm|without (the )?internet)\s*[?.!]*$"#,
+        #"^is (this|it) (apple intelligence|afm|on[- ]device|offline)\s*[?.!]*$"#,
+        #"^(what|which) (afm tier|afm|tier)\s*[?.!]*$"#,
     ].map { try! NSRegularExpression(pattern: $0) }
 
     /// Words that mean the person wants something in the project looked up or explained.
@@ -42,10 +51,11 @@ public enum AboutAgent {
     /// can do) rather than about the project's files.
     public static func isAboutAgent(_ message: String) -> Bool {
         let text = normalized(message)
-        let words = Set(text.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
-        guard words.isDisjoint(with: projectCues) else { return false }
         let range = NSRange(text.startIndex..., in: text)
-        return patterns.contains { $0.firstMatch(in: text, range: range) != nil }
+        func matches(_ list: [NSRegularExpression]) -> Bool { list.contains { $0.firstMatch(in: text, range: range) != nil } }
+        if matches(strongPatterns) { return true }
+        let words = Set(text.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
+        return words.isDisjoint(with: projectCues) && matches(weakPatterns)
     }
 
     /// Words that make up greetings, thanks and other small talk.
@@ -53,7 +63,7 @@ public enum AboutAgent {
         "hey", "heya", "hi", "hiya", "hello", "helo", "yo", "sup", "howdy", "greetings", "there", "again", "all",
         "thanks", "thank", "thx", "ty", "cheers", "please", "ok", "okay", "cool", "nice", "great", "awesome",
         "good", "morning", "afternoon", "evening", "night", "bye", "goodbye", "later", "see", "ya", "you", "u",
-        "how", "how's", "are", "r", "is", "it", "going", "doing", "what's", "whats", "up", "ping", "anyone",
+        "how", "how's", "are", "r", "is", "it", "going", "doing", "what's", "whats", "up", "ping", "anyone", "home",
         "lol", "so", "well", "oh", "ah", "wow", "much", "very"
     ]
     /// At least one of these must be present, so "is it up?" or "yes please" is not taken for a greeting.
@@ -63,6 +73,10 @@ public enum AboutAgent {
         "going", "doing", "ping"
     ]
 
+    /// Whole-message greetings made only of common words ("How are you?", "you there?").
+    static let greeting = try! NSRegularExpression(pattern:
+        #"^((hey|hi|hello|yo) )?(how are (you|u)( doing)?|what'?s up|(are )?(you|u) there|anyone (there|home))\W*$"#)
+
     /// True when `message` is a greeting, thanks or other small talk with nothing to look up.
     public static func isSmallTalk(_ message: String) -> Bool {
         let words = normalized(message)
@@ -71,7 +85,9 @@ public enum AboutAgent {
         // A message with no words at all ("?", "...") has nothing to search for either.
         guard !words.isEmpty else { return true }
         guard words.count <= 6, words.allSatisfy(smallTalkWords.contains) else { return false }
-        return words.contains(where: smallTalkAnchors.contains)
+        if words.contains(where: smallTalkAnchors.contains) { return true }
+        let text = normalized(message)
+        return greeting.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     public enum PlainReply: Sendable, Equatable { case smallTalk, aboutAgent }

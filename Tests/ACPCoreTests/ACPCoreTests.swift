@@ -248,7 +248,10 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         "who are you", "Do you need the internet?", "What’s your name?", "is your model apple intelligence?",
         "Are you an on-device LLM?", "how big is your context window", "do you send my code to the cloud?",
         "Is this running on Apple Intelligence?", "which AFM tier?", "are you AFM?", "what tier are you?",
-        "do you collect telemetry?", "which model tier are you running?", "What model is this?", "do you phone home?"
+        "do you collect telemetry?", "which model tier are you running?", "What model is this?", "do you phone home?",
+        // Strong questions win over project words.
+        "are you Apple's model or a Swift package?", "Are you offline? I keep getting an error", "Do you need internet to search files?",
+        "Are you running locally in this app?", "What model are you? explain", "Can you work offline?"
     ] {
         #expect(AboutAgent.isAboutAgent(message), "\(message)")
     }
@@ -267,7 +270,12 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
         "does the app phone home?", "where do you send analytics?", "what are your thoughts on Agent.swift?",
         "what can you do about the crash in Parser?", "can you explain how tokens are refreshed in the auth module?",
         "what model do you use for users in the database?", "Which model stores sessions?", "can you tell me where the model is loaded?",
-        "how do you handle being offline in this app?", "what does the network layer do?"
+        "how do you handle being offline in this app?", "what does the network layer do?",
+        "How do you send a push notification?", "how do you detect offline?", "Why do you upload images to S3?",
+        "Is this property private?", "Is this endpoint private?", "Does it store data locally?", "What tier is the user on?",
+        "Which tier does the pricing page show?", "Can you trace the network requests?", "Do you see the internet permission in Info.plist?",
+        "Would you share an example of a SwiftUI list?", "Do you need an API key for the Maps SDK?", "Does your context menu show Delete?",
+        "What model are you using to store sessions?"
     ] {
         #expect(!AboutAgent.isAboutAgent(message), "\(message)")
     }
@@ -287,11 +295,12 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
 // MARK: Small talk and what clients attach
 
 @Test func smallTalkGetsAPlainReply() {
-    for message in ["Hey?", "hi", "Hello there!", "thanks!", "Thank you so much", "good morning", "how's it going?", "?", "ok cool"] {
+    for message in ["Hey?", "hi", "Hello there!", "thanks!", "Thank you so much", "good morning", "how's it going?", "?", "ok cool",
+                    "How are you?", "what's up?", "you there?", "are you there?", "anyone there?", "hey, how are you doing?"] {
         #expect(AboutAgent.plainReply(for: message) == .smallTalk, "\(message)")
     }
     for message in ["hey, where is main defined?", "Hi, what does Package.swift build?", "thanks, now find the tests", "hello world function",
-                    "is it up?", "Is it home?", "yes please", "no", "sure", "how is it going to build?"] {
+                    "is it up?", "Is it home?", "yes please", "no", "sure", "how is it going to build?", "how are you handling errors?"] {
         #expect(!AboutAgent.isSmallTalk(message), "\(message)")
     }
     #expect(AboutAgent.plainReply(for: "", hasAttachments: true) == nil)
@@ -332,6 +341,13 @@ private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid G
     let question = String(repeating: "error: something failed here. ", count: 25) + "why?"
     let prompt = PromptReader.read([text(xcodeGuidance), text(question)], cap: 3_840)
     #expect(prompt.message == question && !prompt.truncated)
+}
+
+@Test func textSplitAroundFileMentionsIsKeptWhole() {
+    let link: JSONValue = .object(["type": "resource_link", "uri": "file:///p/Budget.swift", "name": "Budget.swift"])
+    let prompt = PromptReader.read([text("Where is"), link, text("used?")], cap: 3_840)
+    #expect(prompt.message == "Where is used?" && prompt.droppedCharacters == 0)
+    #expect(prompt.question.contains("/p/Budget.swift"))
 }
 
 @Test func tagsThePersonTypedAreLeftAlone() {

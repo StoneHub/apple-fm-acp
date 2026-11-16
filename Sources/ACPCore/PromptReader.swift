@@ -66,8 +66,12 @@ public enum PromptReader {
         var keptLast = false
         var tagNames: [String] = []
         if nonEmpty.count > 1 {
-            // Several text blocks: the person's words come last, and what came before is the client's context.
-            dropped += nonEmpty.dropLast().reduce(0) { $0 + $1.count }
+            // Several text blocks. A long block before the last is the client's context; short ones are the
+            // person's words split around file mentions ("Explain ", @file, " in detail") and are kept in order.
+            let context = nonEmpty.dropLast().filter { $0.count > paragraphLimit }
+            dropped += context.reduce(0) { $0 + $1.count }
+            message = nonEmpty.dropLast().filter { $0.count <= paragraphLimit }.joined(separator: " ")
+            message += (message.isEmpty ? "" : " ") + nonEmpty.last!
         } else if message.count > cap {
             // One block too long to use whole. A client may have wrapped its context, or the person's words, in
             // tags; failing that, the words that ask something come last.
