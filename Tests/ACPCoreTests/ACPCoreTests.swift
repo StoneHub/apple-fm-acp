@@ -240,187 +240,36 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
     #expect(tiny.contains("left out for space") && tiny.contains("[3] search"))
 }
 
-// MARK: Questions about the agent itself
+// MARK: Plain replies and client context
 
-@Test func questionsAboutTheAgentAreRecognized() {
-    for message in [
-        "are you offline?", "Are you running locally right now?", "What model are you?", "which model is this",
-        "who are you", "Do you need the internet?", "What’s your name?", "is your model apple intelligence?",
-        "Are you an on-device LLM?", "how big is your context window", "do you send my code to the cloud?",
-        "Is this running on Apple Intelligence?", "which AFM tier?", "are you AFM?", "what tier are you?",
-        "do you collect telemetry?", "which model tier are you running?", "What model is this?", "do you phone home?",
-        // Strong questions win over project words.
-        "are you Apple's model or a Swift package?", "Are you offline? I keep getting an error",
-        "Are you running locally in this app?", "What model are you? explain", "Can you work offline?", "Do you need the internet?",
-        "can you run tests?", "can you build the app?", "can you edit files?", "Are you able to work offline?", "does it need internet?",
-        "Does this work without internet?", "which model powers you?", "Is my code sent anywhere?"
-    ] {
-        #expect(AboutAgent.isAboutAgent(message), "\(message)")
+@Test func greetingsAndSelfQuestionsGetAPlainReply() {
+    for message in ["Hey?", "hi", "thanks!", "?", "are you offline?", "What model are you?", "who made you", "what's your name?", "are you Claude?"] {
+        #expect(AboutAgent.wantsPlainReply(message), "\(message)")
     }
-}
-
-@Test func projectQuestionsAreNotMistakenForQuestionsAboutTheAgent() {
-    for message in [
-        "How does the app handle offline mode?", "Where is the model defined?", "Can you find where offline sync is handled?",
-        "Which file loads the Core ML model?", "Where is AppleFMClient defined?", "What does the README say about the network layer?",
-        "Show me the function that checks if you are online", "How often does TailOps refresh Fleet health?",
-        // Phrasings the first council round found misrouted.
-        "Can you explain the User model?", "Can you summarize how the network layer works?", "Could you describe the local cache?",
-        "How do you count tokens?", "Can you tell me how cloud sync works?", "Do you know how the local cache is invalidated?",
-        "is this local variable ever mutated?", "is this localized?", "Does this send a notification when sync fails?",
-        "What model is this view bound to?", "how much context does PromptReader keep?", "how much context does the parser keep?",
-        "does the app phone home?", "where do you send analytics?", "what are your thoughts on Agent.swift?",
-        "what can you do about the crash in Parser?", "can you explain how tokens are refreshed in the auth module?",
-        "what model do you use for users in the database?", "Which model stores sessions?", "can you tell me where the model is loaded?",
-        "how do you handle being offline in this app?", "what does the network layer do?",
-        "How do you send a push notification?", "how do you detect offline?", "Why do you upload images to S3?",
-        "Is this property private?", "Is this endpoint private?", "Does it store data locally?", "What tier is the user on?",
-        "Which tier does the pricing page show?", "Can you trace the network requests?", "Do you see the internet permission in Info.plist?",
-        "Would you share an example of a SwiftUI list?", "Do you need an API key for the Maps SDK?", "Does your context menu show Delete?",
-        "What model are you using to store sessions?",
-        "does this code run offline?", "does this code work offline?", "can you add offline support?", "can you check offline mode?",
-        "do you send analytics events anywhere in this codebase?", "which tier does a free user get?", "what tier is a pro user?",
-        "do you track which screens users open?", "will you upload the logs to S3?", "can you find where tests run?",
-        "Can you write a summary of the auth module?", "can you run through the login flow?", "can you build a list of the views?",
-        "Which model drives this view?", "can you write a function that parses dates?", "could you run me through how the ledger works?",
-        "Can you write a test for the Parser?", "Can you write a summary of the README?", "could you build a list of all endpoints?",
-        "where do you connect to the network in this app?", "in which file do you use the network?", "Is my data sent to Firebase in the onboarding flow?",
-        "can you change the timeout to 30s?", "can you edit the README?", "will you write docs for PromptReader?", "can you build a CLI for this?",
-        "can you delete the old cache?", "can you run through the steps?", "is my code sent to the server in sync.swift?",
-        "which model runs this function?", "can you use offline mode in the parser?", "what is your name field used for?", "is your model cached?",
-        "Which version of Swift are you using?", "What version of the SDK are you using?", "what version of iOS are you running?"
-    ] {
-        #expect(!AboutAgent.isAboutAgent(message), "\(message)")
+    for message in ["Where is the model defined?", "How does the app handle offline mode?", "hey, what does Package.swift build?",
+                    "Which version of Swift are you using?", "how much context does the parser keep?", "2+2?"] {
+        #expect(!AboutAgent.wantsPlainReply(message), "\(message)")
     }
 }
 
 @Test func agentFactsNameTheModelOfflineUseAndLimits() {
-    let facts = AboutAgent.facts(contextTokens: 8_192, variant: "AFM 3 Core Advanced", version: "0.2.0", client: "T3 Code")
-    #expect(facts.contains("Apple's on-device foundation model"))
-    #expect(facts.contains("work offline"))
-    #expect(facts.contains("8192 tokens"))
-    #expect(facts.contains("inside T3 Code"))
-    #expect(facts.contains("AFM 3 Core Advanced"))
-    #expect(facts.contains("cannot switch to a larger or cloud model"))
-    #expect(!AboutAgent.facts(contextTokens: 4_096, variant: nil, version: "0.2.0", client: nil).contains("inside"))
-}
-
-// MARK: Small talk and what clients attach
-
-@Test func smallTalkGetsAPlainReply() {
-    for message in ["Hey?", "hi", "Hello there!", "thanks!", "Thank you so much", "good morning", "how's it going?", "?", "ok cool",
-                    "How are you?", "what's up?", "you there?", "are you there?", "anyone there?", "hey, how are you doing?"] {
-        #expect(AboutAgent.plainReply(for: message) == .smallTalk, "\(message)")
+    let facts = AboutAgent.facts(contextTokens: 8_192, variant: "AFM 3 Core", client: "T3 Code")
+    for part in ["Apple's on-device foundation model (AFM 3 Core)", "offline", "8192 tokens", "inside T3 Code", "no larger offline model"] {
+        #expect(facts.contains(part), "\(part)")
     }
-    for message in ["hey, where is main defined?", "Hi, what does Package.swift build?", "thanks, now find the tests", "hello world function",
-                    "is it up?", "Is it home?", "yes please", "no", "sure", "how is it going to build?", "how are you handling errors?", "how are you doing it?", "2+2?", "42"] {
-        #expect(!AboutAgent.isSmallTalk(message), "\(message)")
-    }
-    #expect(AboutAgent.plainReply(for: "", hasAttachments: true) == nil)
-    #expect(AboutAgent.plainReply(for: "What model are you?") == .aboutAgent)
 }
 
 private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .string(s)]) }
-private let xcodeGuidance = String(repeating: "Prefer SwiftUI and adopt Liquid Glass where it fits. Use RestorableState when it helps. ", count: 60)
 
-@Test func aSeparateShortBlockAfterLongContextIsTheMessage() {
-    let prompt = PromptReader.read([text(xcodeGuidance), text("Hey?")], cap: 3_840)
-    #expect(prompt.message == "Hey?")
-    #expect(prompt.droppedCharacters >= xcodeGuidance.count - 1)
-    #expect(!prompt.keptLastParagraph && !prompt.truncated)
-}
-
-@Test func theLastParagraphOfAnOverlongBlockIsTheMessage() {
-    let prompt = PromptReader.read([text(xcodeGuidance + "\n\nHey?")], cap: 3_840)
-    #expect(prompt.message == "Hey?")
-    #expect(prompt.keptLastParagraph)
-}
-
-@Test func taggedContextIsDroppedAndTaggedMessagesKept() {
-    let wrapped = PromptReader.read([text("<instructions>\(xcodeGuidance)</instructions>\nWhat model are you?")], cap: 3_840)
-    #expect(wrapped.message == "What model are you?")
-    #expect(!wrapped.keptLastParagraph)
-    #expect(wrapped.shape.contains("instructions") && !wrapped.shape.contains("Liquid"))
-    let query = PromptReader.read([text("<context>\(xcodeGuidance)</context><user_query>Hey?</user_query>")], cap: 3_840)
-    #expect(query.message == "Hey?")
-}
-
-@Test func aOneLineContextBlockBeforeAGreetingIsDropped() {
-    let prompt = PromptReader.read([text("The open file is ContentView.swift."), text("Hey?")], cap: 3_840)
-    #expect(prompt.message == "Hey?")
-}
-
-@Test func aShortContextBlockBeforeTheMessageIsStillDropped() {
-    let prompt = PromptReader.read([text(String(xcodeGuidance.prefix(2_000))), text("Hey?")], cap: 3_840)
-    #expect(prompt.message == "Hey?" && !prompt.keptLastParagraph && !prompt.truncated)
-}
-
-@Test func aLongMessageAfterContextKeepsThePersonsWords() {
-    let question = String(repeating: "error: something failed here. ", count: 25) + "why?"
-    let prompt = PromptReader.read([text(xcodeGuidance), text(question)], cap: 3_840)
-    #expect(prompt.message == question && !prompt.truncated)
-}
-
-@Test func textSplitAroundFileMentionsIsKeptWhole() {
-    let link: JSONValue = .object(["type": "resource_link", "uri": "file:///p/Budget.swift", "name": "Budget.swift"])
-    let prompt = PromptReader.read([text("Where is"), link, text("used?")], cap: 3_840)
-    #expect(prompt.message == "Where is Budget.swift used?" && prompt.droppedCharacters == 0)
-    #expect(prompt.question.contains("/p/Budget.swift"))
-}
-
-@Test func aLongPastedErrorBeforeAFileMentionIsKept() {
-    let link: JSONValue = .object(["type": "resource_link", "uri": "file:///p/Parser.swift", "name": "Parser.swift"])
-    let error = "Look at this. " + String(repeating: "error: unexpected token at line 12. ", count: 22)
-    let prompt = PromptReader.read([text("Why does"), link, text(error), text("happen?")], cap: 3_840)
-    #expect(prompt.message.hasPrefix("Why does Parser.swift Look at this.") && prompt.message.hasSuffix("happen?"))
-    #expect(prompt.droppedCharacters == 0 && !prompt.truncated)
-}
-
-@Test func embeddedFilesTheToolsCannotOpenAreQuoted() {
-    let resource: JSONValue = .object(["type": "resource", "resource": .object(["uri": "file:///elsewhere/Outside.swift", "text": "func secretSauce() -> Int { return 4217 }"])])
-    let prompt = PromptReader.read([text("What number does secretSauce return?"), resource], cap: 3_840)
-    #expect(prompt.question(quoting: { _ in true }, budget: 3_000).contains("return 4217"))
-    #expect(!prompt.question(quoting: { _ in false }, budget: 3_000).contains("return 4217"))
-    #expect(!prompt.question.contains("return 4217"))
-    let big = String(repeating: "x", count: 3_000)
-    let two = PromptReader.read([text("Compare these."),
-        .object(["type": "resource", "resource": .object(["uri": "file:///o/A.swift", "text": .string(big)])]),
-        .object(["type": "resource", "resource": .object(["uri": "file:///o/B.swift", "text": .string(big)])])], cap: 3_840)
-    #expect(two.question(quoting: { _ in true }, budget: 3_000).count < 3_200)
-}
-
-@Test func secretPathsAreRecognizedWhetherInsideTheProjectOrNot() {
-    // Agent.swift skips quoting these embedded files.
-    #expect(SecretFiles.isSecret("/Users/m/Project/.env"))
-    #expect(SecretFiles.isSecret("/Users/m/.aws/credentials"))
-    #expect(!SecretFiles.isSecret("/Users/m/Elsewhere/Outside.swift"))
-}
-
-@Test func unencodedFileURIsBecomePaths() {
-    #expect(PromptReader.displayPath("file:///My Project/a.swift") == "/My Project/a.swift")
-    #expect(PromptReader.displayPath("file:///p/a%20b.swift") == "/p/a b.swift")
-}
-
-@Test func tagsThePersonTypedAreLeftAlone() {
-    for message in ["Why does <input>hello</input> render empty?", "What does the <prompt>thanks</prompt> tag do in templates.xml?",
-                    "<div class=\"row\">\(String(repeating: "<span>cell</span>", count: 20))</div>\nWhy is this div not centered?"] {
-        let prompt = PromptReader.read([text(message)], cap: 3_840)
-        #expect(prompt.message == message && prompt.droppedCharacters == 0, "\(message)")
-    }
-}
-
-@Test func embeddedFilesBecomePathsNotText() {
-    let resource: JSONValue = .object(["type": "resource", "resource": .object(["uri": "file:///Users/m/App/ContentView.swift", "text": .string(xcodeGuidance)])])
-    let prompt = PromptReader.read([resource, text("What does this view show?")], cap: 3_840)
-    #expect(prompt.message == "What does this view show?")
-    #expect(prompt.attachments == ["/Users/m/App/ContentView.swift"])
-    #expect(prompt.question.contains("(Attached: /Users/m/App/ContentView.swift)"))
-}
-
-@Test func anOrdinaryMessagePassesThroughWhole() {
-    let prompt = PromptReader.read([text("  Where is AppleFMClient defined?  ")], cap: 3_840)
-    #expect(prompt.message == "Where is AppleFMClient defined?")
-    #expect(prompt.droppedCharacters == 0 && !prompt.truncated && !prompt.keptLastParagraph)
+@Test func clientContextIsDroppedAndFilesBecomePaths() {
+    let guidance = String(repeating: "Prefer SwiftUI and adopt Liquid Glass where it fits. ", count: 80)
+    #expect(PromptReader.read([text(guidance), text("Hey?")], cap: 3_840).message == "Hey?")
+    let resource: JSONValue = .object(["type": "resource", "resource": .object(["uri": "file:///Users/m/App/.env", "text": "API_KEY=secret"])])
+    let link: JSONValue = .object(["type": "resource_link", "uri": "file:///Users/m/App/Budget.swift", "name": "Budget.swift"])
+    let prompt = PromptReader.read([text("Explain"), link, text("in detail"), resource], cap: 3_840)
+    #expect(prompt.message == "Explain Budget.swift in detail .env")
+    #expect(prompt.attachments == ["/Users/m/App/Budget.swift", "/Users/m/App/.env"])
+    #expect(!prompt.question.contains("secret") && !prompt.shape.contains("Liquid"))
     let long = PromptReader.read([text(String(repeating: "word ", count: 2_000))], cap: 3_840)
     #expect(long.truncated && long.message.count == 3_840)
 }

@@ -56,8 +56,7 @@ func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentS
     do { workspace = try Workspace(root: cwd) } catch {
         throw AgentError("Working directory not found: \(cwd)", code: JSONRPC.invalidParams)
     }
-    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored,
-                               version: agentVersion, client: sessions.clientName)
+    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored, client: sessions.clientName)
     sessions.set(id, session)
     return session
 }
@@ -98,7 +97,7 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
                 throw AgentError("Unknown session", code: JSONRPC.invalidParams)
             }
             let prompt = PromptReader.read(params["prompt"]?.arrayValue ?? [], cap: Budget.characters(forTokens: Budget.questionTokens))
-            // Block kinds, sizes and tag names only, so a client's prompt layout can be seen without its content.
+            // Block kinds and sizes only, so a client's prompt layout can be seen without its content.
             log("prompt in session \(sessionId): \(prompt.shape)")
             guard !prompt.message.isEmpty || !prompt.attachments.isEmpty else {
                 throw AgentError("The prompt has no text. The on-device model only takes text.", code: JSONRPC.invalidParams)

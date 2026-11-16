@@ -24,12 +24,12 @@ actor AgentSession {
     /// What the model says about itself in a plain reply; see `AboutAgent`.
     private let about: String
 
-    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, version: String, client: String?) {
+    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, client: String?) {
         self.id = id
         self.workspace = workspace
         self.writer = writer
         let model = OnDeviceModel()
-        self.about = AboutAgent.facts(contextTokens: model.contextSize(), variant: model.variantName(), version: version, client: client)
+        self.about = AboutAgent.facts(contextTokens: model.contextSize(), variant: model.variantName(), client: client)
         self.pendingNotice = restored
             ? "_The on-device agent does not keep conversations across restarts, so this continues without the earlier context._\n\n"
             : nil
@@ -62,25 +62,12 @@ actor AgentSession {
     private func turn(_ prompt: UserPrompt) async throws -> String {
         if let notice = pendingNotice { emit(notice); pendingNotice = nil }
         if let problem = ModelAvailability.problem() { emit(problem); return "end_turn" }
-        // Context the client attached on its own (Xcode's guidance, embedded files) is dropped quietly; only the
-        // person's own words being cut gets a note.
-        if prompt.keptLastParagraph {
-            emit("_Your message was longer than the on-device model can take, so only its last paragraph was used._\n\n")
-        } else if prompt.truncated {
+        if prompt.truncated {
             emit("_Your message was longer than the on-device model can take, so only the first \(prompt.message.count) characters were used._\n\n")
         }
         var reply = ""
         do {
-            // Greetings and questions about the agent get a plain reply: searching the project for "hey" or
-            // "offline" answers from whatever those files happen to say.
-            // An embedded file the tools cannot reach is quoted, within what is left of the message budget. Secret
-            // files (a .env, anything under ~/.aws) are never quoted, inside the project or out, as the tools refuse them too.
-            let questionCap = Budget.characters(forTokens: Budget.questionTokens)
-            let question = prompt.question(quoting: { path in
-                if SecretFiles.isSecret(path) { return false }
-                do { _ = try self.workspace.resolve(path); return false } catch WorkspaceError.secret { return false } catch { return true }
-            }, budget: max(0, questionCap - prompt.message.count))
-            reply = try await answerQuestion(question, plainReply: AboutAgent.plainReply(for: prompt.message, hasAttachments: !prompt.attachments.isEmpty))
+            reply = try await answerQuestion(prompt.question, plainReply: prompt.attachments.isEmpty && AboutAgent.wantsPlainReply(prompt.message))
             remember(user: prompt.message, assistant: reply)
             return "end_turn"
         } catch is CancellationError {
@@ -101,14 +88,14 @@ actor AgentSession {
     }
 
     /// The step loop, then the streamed answer. Returns the answer text.
-    private func answerQuestion(_ question: String, plainReply: AboutAgent.PlainReply?) async throws -> String {
+    private func answerQuestion(_ question: String, plainReply: Bool) async throws -> String {
         var ledger = EvidenceLedger()
         let keywords = FileTools.keywords(question)
         let listing = topLevel()
         var steps = 0
         var nudged = false
         var repeats = 0
-        var chat = plainReply != nil
+        var chat = plainReply
         var cutShort = false
 
         loop: while !chat {
@@ -158,7 +145,7 @@ actor AgentSession {
             }
         }
 
-        let instructions = chat ? OnDeviceModel.chatInstructions(about: plainReply == .smallTalk ? nil : about) : OnDeviceModel.answerInstructions
+        let instructions = chat ? OnDeviceModel.chatInstructions(about: about) : OnDeviceModel.answerInstructions
         var text = try await write(instructions: instructions, question: question, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let fallback = "_The on-device model returned no answer. Try rephrasing or asking a narrower question._"

@@ -28,15 +28,10 @@ hit. So the loop lives in the harness, and the model is asked small, separate qu
 3. Before a thin answer is accepted the harness opens the best hit, or the README and docs when nothing was found.
 4. The model writes the answer from the collected findings, streamed.
 
-A question about the agent itself ("are you offline?", "what model are you?") skips the search and gets a
-plain reply from facts the harness supplies: Apple's on-device model and the tier this Mac runs, running offline on this Mac, its context size,
-the client it runs in, and what it cannot do. Otherwise the loop would search the project for "offline".
-Greetings and thanks ("Hey?", "thanks!") get a plain reply the same way.
-
-Clients attach their own context to a prompt: Xcode adds its guidance, and any client can embed files. Only the
-person's words go to the model. Embedded and linked files become paths the tools can open, long tagged sections
-and long text blocks before the message are dropped, and stderr logs the prompt's shape (block kinds, sizes and
-tag names, never content) so a new client's layout can be checked.
+Short greetings and questions about the agent itself ("Hey?", "are you offline?", "what model are you?") skip
+the search and get a plain reply with a few facts: which on-device model and tier, offline, context size, limits.
+When a client sends several text blocks, long ones ahead of the last are its own context (Xcode's guidance) and
+are dropped; attached files become paths the tools can open. stderr logs each prompt's block kinds and sizes.
 
 A file too large to show whole is read by chunked extraction: about 1,500 tokens at a time, each chunk in its
 own tool-less model call that returns the lines relevant to the question. Every returned line is checked against
@@ -63,11 +58,8 @@ the file, so the digest holds only text that is really there.
 ## Limits
 
 - One small model: `SystemLanguageModel.default`, 8,192 tokens. Expect about 10 seconds per question.
-- Apps can't choose a bigger on-device model. macOS 27 ships two tiers, "AFM 3 Core" and "AFM 3 Core Advanced",
-  and picks one from the Mac's hardware; `SystemLanguageModel.default.variant` reports which, read-only. An M5 Pro
-  with 64 GB gets Core Advanced, still 8,192 tokens. The agent names its tier when asked. Apple's larger model (32K tokens, `PrivateCloudComputeLanguageModel` in the macOS 27 SDK) runs on Private
-  Cloud Compute, so it needs the internet, an entitlement Apple grants on application, and counts against a daily
-  per-user quota. This agent doesn't use it.
+- No bigger offline model: macOS picks the tier ("AFM 3 Core" or "AFM 3 Core Advanced") from the hardware, both
+  8,192 tokens. Apple's 32K model runs on Private Cloud Compute (online, entitlement, daily quota), so it isn't used.
 - Between questions it remembers only a short recap of the last three turns. Nothing survives a restart;
   `session/load` is accepted so a client can reopen a thread, and the first reply says the context is gone.
 - Text only. MCP servers passed by the client are ignored for now.
@@ -100,7 +92,7 @@ apple-fm-acp --digest FILE "a question"           # show chunked extraction on o
 
 ## Eval
 
-`eval/questions.json` holds 18 questions (13 about the author's own repositories, 5 about the agent itself or small talk, three of them behind the kind of context Xcode attaches) with a pattern each answer must
+`eval/questions.json` holds 18 questions (13 about the author's own repositories, 5 greetings or questions about the agent, three behind Xcode-style context) with a pattern each answer must
 match, including two an earlier trial got wrong and two whose answer sits deep in a large file. Results on
 2026-11-15, macOS 27.2, M5 Pro:
 
