@@ -273,3 +273,15 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     let long = PromptReader.read([text(String(repeating: "word ", count: 2_000))], cap: 3_840)
     #expect(long.truncated && long.message.count == 3_840)
 }
+
+@Test func xcodesThreeBlockPromptKeepsOnlyTheMessage() {
+    // The shape Xcode 27 sent on 2026-11-16: guidance (4,323 chars), project structure (244), then "Hey?".
+    let blocks: [JSONValue] = [
+        .object(["type": "text", "text": .string("<system-reminder>## Xcode\n" + String(repeating: "Prefer SwiftUI. ", count: 270) + "</system-reminder>")]),
+        .object(["type": "text", "text": .string("Project structure (these are Xcode workspace-relative paths):\nFiles/run-on-mac.sh\n\nThe user has no file currently open.\n")]),
+        .object(["type": "text", "text": "Hey?"])
+    ]
+    let prompt = PromptReader.read(blocks, cap: 3_840)
+    #expect(prompt.message == "Hey?" && !prompt.truncated)
+    #expect(AboutAgent.wantsPlainReply(prompt.message))
+}

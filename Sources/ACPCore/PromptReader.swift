@@ -44,8 +44,14 @@ public enum PromptReader {
                 kinds.append(other ?? "untyped")
             }
         }
-        // Drop long text ahead of the person's words: the client's guidance, not something they typed.
-        while pieces.count > 1, pieces[0].count > contextLength { pieces.removeFirst() }
+        // Text blocks ahead of the last one are the client's context: Xcode sends its guidance, then the project
+        // structure, then what the person typed. Only when files are mentioned is the text split around them, and
+        // then long text ahead of everything is still dropped.
+        if attachments.isEmpty {
+            pieces = Array(pieces.suffix(1))
+        } else {
+            while pieces.count > 1, pieces[0].count > contextLength { pieces.removeFirst() }
+        }
         var message = pieces.joined(separator: " ")
         let truncated = message.count > cap
         if truncated { message = String(message.prefix(cap)) }

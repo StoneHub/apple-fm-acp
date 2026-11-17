@@ -301,12 +301,14 @@ def cmd_e2e(args):
 # ---------------------------------------------------------------- eval
 
 def prompt_blocks(item, spec):
-    """The question as ACP content blocks. `"context": "xcode"` puts a stand-in for the guidance Xcode attaches
-    in front of it, as a separate text block, the way a client adds its own context."""
+    """The question as ACP content blocks. `"context": "xcode"` puts stand-ins in front of it the way Xcode 27 does:
+    its guidance, then a short project-structure block, each a separate text block."""
     blocks = [{"type": "text", "text": item["question"]}]
     if item.get("context"):
         context = spec["contexts"][item["context"]]
-        blocks.insert(0, {"type": "text", "text": context * (5_000 // len(context) + 1)})
+        blocks[:0] = [{"type": "text", "text": context * (5_000 // len(context) + 1)},
+                      {"type": "text", "text": "Project structure (these are Xcode workspace-relative paths):\n"
+                                               "Files/run-on-mac.sh\n\nThe user has no file currently open.\n"}]
     return blocks
 
 
