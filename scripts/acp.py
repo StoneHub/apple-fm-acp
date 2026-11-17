@@ -305,7 +305,8 @@ def prompt_blocks(item, spec):
     in front of it, as a separate text block, the way a client adds its own context."""
     blocks = [{"type": "text", "text": item["question"]}]
     if item.get("context"):
-        blocks.insert(0, {"type": "text", "text": spec["contexts"][item["context"]]})
+        context = spec["contexts"][item["context"]]
+        blocks.insert(0, {"type": "text", "text": context * (5_000 // len(context) + 1)})
     return blocks
 
 
