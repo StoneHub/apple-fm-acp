@@ -39,30 +39,16 @@ final class Sessions: @unchecked Sendable {
     private var sessions: [String: AgentSession] = [:]
     func get(_ id: String) -> AgentSession? { lock.lock(); defer { lock.unlock() }; return sessions[id] }
     func set(_ id: String, _ session: AgentSession) { lock.lock(); sessions[id] = session; lock.unlock() }
+    /// The client's name from `initialize`, so the model can say where it is running.
+    private var client: String?
+    var clientName: String? {
+        get { lock.lock(); defer { lock.unlock() }; return client }
+        set { lock.lock(); client = newValue; lock.unlock() }
+    }
 }
 
 let writer = StdoutWriter()
 let sessions = Sessions()
-
-/// Text the model sees for a prompt. Text blocks pass through; file references become a path it can read with tools.
-func promptText(_ blocks: [JSONValue]) -> String {
-    blocks.compactMap { block -> String? in
-        switch block["type"]?.stringValue {
-        case "text":
-            return block["text"]?.stringValue
-        case "resource_link":
-            guard let uri = block["uri"]?.stringValue else { return nil }
-            return "[Attached file: \(URL(string: uri)?.path ?? uri)]"
-        case "resource":
-            let resource = block["resource"]
-            let uri = resource?["uri"]?.stringValue ?? "attachment"
-            guard let text = resource?["text"]?.stringValue else { return "[Attached file: \(uri)]" }
-            return "[Attached file: \(uri)]\n\(text.prefix(3_000))"
-        default:
-            return nil
-        }
-    }.joined(separator: "\n")
-}
 
 func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentSession {
     guard let cwd = params["cwd"]?.stringValue else { throw AgentError("cwd is required", code: JSONRPC.invalidParams) }
@@ -70,7 +56,7 @@ func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentS
     do { workspace = try Workspace(root: cwd) } catch {
         throw AgentError("Working directory not found: \(cwd)", code: JSONRPC.invalidParams)
     }
-    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored)
+    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored, client: sessions.clientName)
     sessions.set(id, session)
     return session
 }
@@ -79,6 +65,9 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
     do {
         switch method {
         case "initialize":
+            let info = params["clientInfo"]
+            let name = (info?["title"]?.stringValue ?? info?["name"]?.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            sessions.clientName = name.map { String($0.prefix(60)) }.flatMap { $0.isEmpty ? nil : $0 }
             // T3 Code offers ACP v2 and falls back to v1 when the reply has the v1 shape (no `info` key).
             // This agent speaks v1: `session/prompt` answers with the stop reason when the turn ends.
             writer.send(JSONRPC.result(id: id, [
@@ -107,11 +96,13 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
             guard let sessionId = params["sessionId"]?.stringValue, let session = sessions.get(sessionId) else {
                 throw AgentError("Unknown session", code: JSONRPC.invalidParams)
             }
-            let text = promptText(params["prompt"]?.arrayValue ?? [])
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let prompt = PromptReader.read(params["prompt"]?.arrayValue ?? [], cap: Budget.characters(forTokens: Budget.questionTokens))
+            // Block kinds and sizes only, so a client's prompt layout can be seen without its content.
+            log("prompt in session \(sessionId): \(prompt.shape)")
+            guard !prompt.message.isEmpty || !prompt.attachments.isEmpty else {
                 throw AgentError("The prompt has no text. The on-device model only takes text.", code: JSONRPC.invalidParams)
             }
-            let stopReason = try await session.prompt(text)
+            let stopReason = try await session.prompt(prompt)
             writer.send(JSONRPC.result(id: id, ["stopReason": .string(stopReason)]))
         default:
             writer.send(JSONRPC.error(id: id, code: JSONRPC.methodNotFound, message: "Method not found: \(method)"))

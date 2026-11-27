@@ -21,19 +21,24 @@ actor AgentSession {
     /// Set when the client reloaded a session after a restart: earlier turns are gone.
     private var pendingNotice: String?
 
-    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool) {
+    /// What the model says about itself in a plain reply; see `AboutAgent`.
+    private let about: String
+
+    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, client: String?) {
         self.id = id
         self.workspace = workspace
         self.writer = writer
+        let model = OnDeviceModel()
+        self.about = AboutAgent.facts(contextTokens: model.contextSize(), variant: model.variantName(), client: client)
         self.pendingNotice = restored
             ? "_The on-device agent does not keep conversations across restarts, so this continues without the earlier context._\n\n"
             : nil
     }
 
     /// Run one prompt turn and return the ACP stop reason.
-    func prompt(_ text: String) async throws -> String {
+    func prompt(_ prompt: UserPrompt) async throws -> String {
         guard running == nil else { throw AgentError("This session is already answering a prompt.", code: JSONRPC.invalidRequest) }
-        let task = Task { try await self.turn(text) }
+        let task = Task { try await self.turn(prompt) }
         running = task
         defer { running = nil }
         return try await task.value
@@ -54,19 +59,16 @@ actor AgentSession {
 
     // MARK: the turn
 
-    private func turn(_ rawText: String) async throws -> String {
+    private func turn(_ prompt: UserPrompt) async throws -> String {
         if let notice = pendingNotice { emit(notice); pendingNotice = nil }
         if let problem = ModelAvailability.problem() { emit(problem); return "end_turn" }
-        var question = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let questionCap = Budget.characters(forTokens: Budget.questionTokens)
-        if question.count > questionCap {
-            question = String(question.prefix(questionCap))
-            emit("_Your message was longer than the on-device model can take, so only the first \(questionCap) characters were used._\n\n")
+        if prompt.truncated {
+            emit("_Your message was longer than the on-device model can take, so only the first \(prompt.message.count) characters were used._\n\n")
         }
         var reply = ""
         do {
-            reply = try await answerQuestion(question)
-            remember(user: question, assistant: reply)
+            reply = try await answerQuestion(prompt.question, plainReply: prompt.attachments.isEmpty && AboutAgent.wantsPlainReply(prompt.message))
+            remember(user: prompt.message, assistant: reply)
             return "end_turn"
         } catch is CancellationError {
             return "cancelled"
@@ -86,17 +88,17 @@ actor AgentSession {
     }
 
     /// The step loop, then the streamed answer. Returns the answer text.
-    private func answerQuestion(_ question: String) async throws -> String {
+    private func answerQuestion(_ question: String, plainReply: Bool) async throws -> String {
         var ledger = EvidenceLedger()
         let keywords = FileTools.keywords(question)
         let listing = topLevel()
         var steps = 0
         var nudged = false
         var repeats = 0
-        var chat = false
+        var chat = plainReply
         var cutShort = false
 
-        loop: while true {
+        loop: while !chat {
             try Task.checkCancellation()
             guard steps < Budget.maxSteps else { cutShort = true; break }
             let step: Step
@@ -143,7 +145,7 @@ actor AgentSession {
             }
         }
 
-        let instructions = chat ? OnDeviceModel.chatInstructions : OnDeviceModel.answerInstructions
+        let instructions = chat ? OnDeviceModel.chatInstructions(about: about) : OnDeviceModel.answerInstructions
         var text = try await write(instructions: instructions, question: question, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let fallback = "_The on-device model returned no answer. Try rephrasing or asking a narrower question._"

@@ -239,3 +239,49 @@ private func makeProject() throws -> (workspace: Workspace, base: String) {
     let tiny = ledger.render(budgetCharacters: 200, keywords: [])
     #expect(tiny.contains("left out for space") && tiny.contains("[3] search"))
 }
+
+// MARK: Plain replies and client context
+
+@Test func greetingsAndSelfQuestionsGetAPlainReply() {
+    for message in ["Hey?", "hi", "thanks!", "?", "are you offline?", "What model are you?", "who made you", "what's your name?", "are you Claude?"] {
+        #expect(AboutAgent.wantsPlainReply(message), "\(message)")
+    }
+    for message in ["Where is the model defined?", "How does the app handle offline mode?", "hey, what does Package.swift build?",
+                    "Which version of Swift are you using?", "how much context does the parser keep?", "2+2?"] {
+        #expect(!AboutAgent.wantsPlainReply(message), "\(message)")
+    }
+}
+
+@Test func agentFactsNameTheModelOfflineUseAndLimits() {
+    let facts = AboutAgent.facts(contextTokens: 8_192, variant: "AFM 3 Core", client: "T3 Code")
+    for part in ["Apple's on-device foundation model (AFM 3 Core)", "offline", "8192 tokens", "inside T3 Code", "no larger offline model"] {
+        #expect(facts.contains(part), "\(part)")
+    }
+}
+
+private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .string(s)]) }
+
+@Test func clientContextIsDroppedAndFilesBecomePaths() {
+    let guidance = String(repeating: "Prefer SwiftUI and adopt Liquid Glass where it fits. ", count: 80)
+    #expect(PromptReader.read([text(guidance), text("Hey?")], cap: 3_840).message == "Hey?")
+    let resource: JSONValue = .object(["type": "resource", "resource": .object(["uri": "file:///Users/m/App/.env", "text": "API_KEY=secret"])])
+    let link: JSONValue = .object(["type": "resource_link", "uri": "file:///Users/m/App/Budget.swift", "name": "Budget.swift"])
+    let prompt = PromptReader.read([text("Explain"), link, text("in detail"), resource], cap: 3_840)
+    #expect(prompt.message == "Explain Budget.swift in detail .env")
+    #expect(prompt.attachments == ["/Users/m/App/Budget.swift", "/Users/m/App/.env"])
+    #expect(!prompt.question.contains("secret") && !prompt.shape.contains("Liquid"))
+    let long = PromptReader.read([text(String(repeating: "word ", count: 2_000))], cap: 3_840)
+    #expect(long.truncated && long.message.count == 3_840)
+}
+
+@Test func xcodesThreeBlockPromptKeepsOnlyTheMessage() {
+    // The shape Xcode 27 sent on 2026-11-16: guidance (4,323 chars), project structure (244), then "Hey?".
+    let blocks: [JSONValue] = [
+        .object(["type": "text", "text": .string("<system-reminder>## Xcode\n" + String(repeating: "Prefer SwiftUI. ", count: 270) + "</system-reminder>")]),
+        .object(["type": "text", "text": .string("Project structure (these are Xcode workspace-relative paths):\nFiles/run-on-mac.sh\n\nThe user has no file currently open.\n")]),
+        .object(["type": "text", "text": "Hey?"])
+    ]
+    let prompt = PromptReader.read(blocks, cap: 3_840)
+    #expect(prompt.message == "Hey?" && !prompt.truncated)
+    #expect(AboutAgent.wantsPlainReply(prompt.message))
+}

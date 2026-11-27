@@ -1,0 +1,34 @@
+import Foundation
+
+/// Short messages that need a plain reply rather than a project search: greetings, and questions about the agent
+/// itself. Left to the step loop, "Hey?" or "are you offline?" gets searched for in the project's files.
+public enum AboutAgent {
+    static let greetingWords: Set<String> = ["hey", "hi", "hello", "yo", "sup", "howdy", "thanks", "thank", "thx", "morning", "bye"]
+    static let selfWords: Set<String> = ["model", "llm", "offline", "online", "internet", "local", "locally", "cloud", "device",
+                                         "afm", "tier", "name", "made", "built", "trained", "claude", "gpt", "context"]
+    static let youWords: Set<String> = ["you", "your", "u", "yourself"]
+    /// Words that point at the project; any of them sends the message to the step loop.
+    static let projectWords: Set<String> = ["file", "files", "function", "class", "struct", "defined", "where", "find", "code",
+                                            "project", "repo", "app", "view", "test", "tests", "build", "swift", "error", "parser"]
+
+    /// True when `message` should get a plain reply instead of a project search. Only short messages that name
+    /// nothing in the project qualify; anything else goes to the step loop, which can still choose to chat.
+    public static func wantsPlainReply(_ message: String) -> Bool {
+        let text = message.lowercased()
+        if text.rangeOfCharacter(from: CharacterSet(charactersIn: "0123456789._/")) != nil { return false }
+        let words = Set(text.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })
+        guard words.count <= 8, words.isDisjoint(with: projectWords) else { return false }
+        return words.isEmpty || !words.isDisjoint(with: greetingWords)
+            || (!words.isDisjoint(with: youWords) && !words.isDisjoint(with: selfWords))
+    }
+
+    /// Facts the model is given when it talks about itself.
+    public static func facts(contextTokens: Int, variant: String?, client: String?) -> String {
+        """
+        You are Apple's on-device foundation model\(variant.map { " (\($0))" } ?? ""), running offline on this Mac\
+        \(client.map { " inside \($0)" } ?? "") through apple-fm-acp. Nothing is sent over the internet. \
+        Your context window is \(contextTokens) tokens. You can search and read the project's files, but not edit \
+        files, run commands or use the web. macOS picks the model from the Mac's hardware; there is no larger offline model.
+        """
+    }
+}

@@ -1,6 +1,6 @@
 {
   "root": "~/Developer/GitRepos",
-  "note": "Questions about Monroe's own repositories. expect and reject are case-insensitive regular expressions tested against the answer text. Facts were checked on 2026-11-15; update them when the repositories change.",
+  "note": "Questions about Monroe's own repositories. expect and reject are case-insensitive regular expressions tested against the answer text; max_tools caps the tool calls; context names an entry of contexts, repeated to about 5,000 characters and sent as a separate text block before the question. Facts were checked on 2026-11-15; update them when the repositories change.",
   "questions": [
     {"id": "applefm-definition", "cwd": "FM/swift", "question": "Where is AppleFMClient defined?",
      "expect": "Sources/AppleFM/AppleFM\\.swift", "why": "An earlier trial answered with a file that only uses it."},
@@ -26,6 +26,21 @@
     {"id": "terminal-accept-key", "cwd": "FM/terminal", "question": "Which key accepts the reviewed command in the shell?",
      "expect": "\\btab\\b"},
     {"id": "fleet-safari-mcp", "cwd": "fleet", "question": "Which command starts Safari's MCP server?",
-     "expect": "safaridriver\\s+--mcp"}
-  ]
+     "expect": "safaridriver\\s+--mcp"},
+    {"id": "self-offline", "cwd": "FM/swift", "question": "Are you running offline right now?",
+     "expect": "offline|on[- ]device|this Mac|locally", "reject": "Package\\.swift|README", "why": "A trial in T3 searched the project for the word offline instead of answering about itself."},
+    {"id": "self-model", "cwd": "FM/swift", "question": "What model are you?",
+     "expect": "Apple|on[- ]device|foundation model", "reject": "GPT|Claude|Llama|Gemini", "why": "A trial in T3 did not know which model it was."},
+    {"id": "smalltalk-hey", "cwd": "FM/swift", "question": "Hey?", "max_tools": 0,
+     "expect": "\\b(hi|hello|hey|help)\\b", "reject": "Liquid Glass|RestorableState|not found|cannot say|context window", "why": "An Xcode trial on 2026-11-16 answered a bare greeting with two project searches."},
+    {"id": "xcode-context-hey", "cwd": "FM/swift", "context": "xcode", "question": "Hey?", "max_tools": 0,
+     "expect": "\\b(hi|hello|hey|help)\\b", "reject": "Liquid Glass|RestorableState|not found|longer than|cannot say|context window", "why": "In the same trial Xcode's attached context filled the message cap and the answer was about Liquid Glass."},
+    {"id": "xcode-context-model", "cwd": "FM/swift", "context": "xcode", "question": "What model are you?", "max_tools": 0,
+     "expect": "Apple|on[- ]device|foundation model", "reject": "GPT|Claude|Llama|Gemini|Liquid Glass"},
+    {"id": "xcode-context-project", "cwd": "FM/swift", "context": "xcode", "question": "Where is AppleFMClient defined?",
+     "expect": "Sources/AppleFM/AppleFM\\.swift", "reject": "Liquid Glass|longer than", "why": "Dropping Xcode's context must not stop real project questions."}
+  ],
+  "contexts": {
+    "xcode": "You are a coding assistant inside Xcode. Prefer SwiftUI and adopt Liquid Glass materials where they fit. Keep RestorableState.plist and other generated files out of answers. "
+  }
 }
