@@ -71,8 +71,13 @@ actor AgentSession {
         }
         var reply = ""
         do {
-            reply = try await answerQuestion(prompt.question, plainReply: prompt.attachments.isEmpty && AboutAgent.wantsPlainReply(prompt.message))
-            remember(user: prompt.message, assistant: reply)
+            let chat = if prompt.attachments.isEmpty {
+                try await isConversation(prompt.message)
+            } else {
+                false
+            }
+            reply = try await answerQuestion(prompt.question, chat: chat)
+            await remember(user: prompt.message, assistant: reply)
             return "end_turn"
         } catch is CancellationError {
             return "cancelled"
@@ -93,14 +98,13 @@ actor AgentSession {
     }
 
     /// The step loop, then the streamed answer. Returns the answer text.
-    private func answerQuestion(_ question: String, plainReply: Bool) async throws -> String {
+    private func answerQuestion(_ question: String, chat: Bool) async throws -> String {
         var ledger = EvidenceLedger()
         let keywords = FileTools.keywords(question)
-        let listing = topLevel()
+        let listing = chat ? nil : topLevel()
         var steps = 0
         var nudged = false
         var repeats = 0
-        var chat = plainReply
         var cutShort = false
 
         loop: while !chat {
@@ -116,10 +120,7 @@ actor AgentSession {
             steps += 1
             if OnDeviceModel.debug { log("step \(steps): \(step.action.rawValue) query=\(step.query.count)ch path=\(step.path) line=\(step.line)") }
             switch step.action {
-            case .chat where ledger.isEmpty:
-                chat = true
-                break loop
-            case .answer, .chat:
+            case .answer:
                 // The answer gate: one harness-run widening per turn before a thin answer is accepted.
                 if !nudged, try await widen(question: question, ledger: &ledger) {
                     nudged = true
@@ -166,33 +167,47 @@ actor AgentSession {
 
     // MARK: model calls sized to the window
 
-    private func recap() -> String {
-        guard !history.isEmpty else { return "" }
-        return "Earlier in this conversation:\n" + history.map { "User: \($0.user)\nYou: \($0.assistant)" }.joined(separator: "\n") + "\n\n"
+    private func recap(_ turns: [(user: String, assistant: String)]) -> String {
+        guard !turns.isEmpty else { return "" }
+        return "Earlier in this conversation:\n" + turns.map { "User: \($0.user)\nYou: \($0.assistant)" }.joined(separator: "\n") + "\n\n"
     }
 
-    /// Build a prompt whose findings fit: start from the evidence budget and shrink until the real token count
-    /// leaves room for the reply. `build` gets the rendered findings.
-    private func fitted(instructions: String, ledger: EvidenceLedger, keywords: [String], replyTokens: Int, shrink: Int = 1, build: (String) -> String) async -> String {
+    /// Fit the complete input, not just the files. Preserve the current question and drop
+    /// old turns only after shrinking evidence; never send a prompt we already know is too large.
+    private func fitted(instructions: String, ledger: EvidenceLedger, keywords: [String], replyTokens: Int, shrink: Int = 1, build: (String, String) -> String) async throws -> String {
         let limit = model.contextSize() - replyTokens - Budget.marginTokens
-        var characters = Budget.characters(forTokens: Budget.evidenceTokens) / shrink
+        var characters = ledger.isEmpty ? 0 : Budget.characters(forTokens: Budget.evidenceTokens) / shrink
+        var recent = shrink > 1 ? Array(history.suffix(history.count / 2)) : history
         while true {
-            let prompt = build(ledger.render(budgetCharacters: characters, keywords: keywords))
+            let findings = characters > 0 ? ledger.render(budgetCharacters: characters, keywords: keywords) : ""
+            let prompt = build(recap(recent), findings)
             let used = await counter.count(instructions + "\n" + prompt)
             if OnDeviceModel.debug { log("prompt: \(used) tokens, findings budget \(characters) chars, limit \(limit)") }
-            if used <= limit || characters < 600 { return prompt }
-            characters = characters * 3 / 4
+            if used <= limit { return prompt }
+            if characters > 0 {
+                characters = characters >= 600 ? characters * 3 / 4 : 0
+            } else if !recent.isEmpty {
+                recent.removeFirst()
+            } else {
+                throw ModelFailure.contextFull
+            }
         }
     }
 
-    private func decide(question: String, listing: String, ledger: EvidenceLedger, keywords: [String], steps: Int) async throws -> Step {
-        let recap = recap()
-        func prompt(shrink: Int) async -> String {
-            await fitted(instructions: OnDeviceModel.stepInstructions, ledger: ledger, keywords: keywords, replyTokens: Budget.stepReplyTokens + 250, shrink: shrink) { findings in
-                """
-                Project folder top level: \(listing)
+    private func isConversation(_ message: String) async throws -> Bool {
+        if AboutAgent.wantsPlainReply(message) { return true }
+        let projectName = URL(fileURLWithPath: workspace.root).lastPathComponent
+        let prompt = try await fitted(instructions: OnDeviceModel.routeInstructions, ledger: EvidenceLedger(), keywords: [], replyTokens: Budget.stepReplyTokens) { recap, _ in
+            "Workspace name: \(projectName)\n\n" + recap + "Current user message: " + message
+        }
+        return try await model.route(prompt: prompt) == .conversation
+    }
 
-                \(recap)Question: \(question)
+    private func decide(question: String, listing: String?, ledger: EvidenceLedger, keywords: [String], steps: Int) async throws -> Step {
+        func prompt(shrink: Int) async throws -> String {
+            try await fitted(instructions: OnDeviceModel.stepInstructions, ledger: ledger, keywords: keywords, replyTokens: Budget.stepReplyTokens + 250, shrink: shrink) { recap, findings in
+                """
+                \(listing.map { "Project folder top level: \($0)\n\n" } ?? "")\(recap)Question: \(question)
 
                 Findings so far:
                 \(findings)
@@ -209,12 +224,11 @@ actor AgentSession {
     }
 
     private func write(instructions: String, question: String, ledger: EvidenceLedger, keywords: [String], chat: Bool, cutShort: Bool) async throws -> String {
-        let recap = recap()
         let note = cutShort ? "\nThe search was stopped at the step limit, so say that the answer may be incomplete." : ""
-        func prompt(shrink: Int) async -> String {
-            if chat { return recap + question }
-            return await fitted(instructions: instructions, ledger: ledger, keywords: keywords, replyTokens: Budget.answerReplyTokens, shrink: shrink) { findings in
-                """
+        func prompt(shrink: Int) async throws -> String {
+            try await fitted(instructions: instructions, ledger: ledger, keywords: keywords, replyTokens: Budget.answerReplyTokens, shrink: shrink) { recap, findings in
+                if chat { return recap + "User: " + question }
+                return """
                 \(recap)Findings from the project's files:
                 \(findings)
 
@@ -355,13 +369,10 @@ actor AgentSession {
         return "\n\n_Not verified: \(unknown.prefix(3).joined(separator: ", ")) did not appear in anything I read._"
     }
 
-    private func remember(user: String, assistant: String) {
-        history.append((clip(user, 240), clip(assistant, 480)))
-        if history.count > 3 { history.removeFirst(history.count - 3) }
-    }
-
-    private func clip(_ text: String, _ limit: Int) -> String {
-        let flat = text.replacingOccurrences(of: "\n", with: " ")
-        return flat.count > limit ? String(flat.prefix(limit)) + "..." : flat
+    private func remember(user: String, assistant: String) async {
+        history.append((user, assistant))
+        while !history.isEmpty, await counter.count(recap(history)) > Budget.recapTokens {
+            history.removeFirst()
+        }
     }
 }

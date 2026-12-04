@@ -28,7 +28,7 @@ hit. So the loop lives in the harness, and the model is asked small, separate qu
 3. Before a thin answer is accepted the harness opens the best hit, or the README and docs when nothing was found.
 4. The model writes the answer from the collected findings, streamed.
 
-Short greetings and questions about the agent itself ("Hey?", "are you offline?", "what model are you?") skip
+Conversation turns can answer without opening project files. A small routing call uses the current message and recent turns, not repository contents. Short greetings and questions about the agent itself ("Hey?", "are you offline?", "what model are you?") skip
 the search and get a plain reply with a few facts: which on-device model and tier, offline, context size, limits.
 When a client sends several text blocks, long ones ahead of the last are its own context (Xcode's guidance) and
 are dropped; attached files become paths the tools can open. stderr logs each prompt's block kinds and sizes.
@@ -60,7 +60,7 @@ the file, so the digest holds only text that is really there.
 - One small model: `SystemLanguageModel.default`, 8,192 tokens. Expect about 10 seconds per question.
 - No bigger offline model: macOS picks the tier ("AFM 3 Core" or "AFM 3 Core Advanced") from the hardware, both
   8,192 tokens. Apple's 32K model runs on Private Cloud Compute (online, entitlement, daily quota), so it isn't used.
-- Between questions it remembers only a short recap of the last three turns. Nothing survives a restart;
+- Between questions it keeps recent turns verbatim up to a 2,400-token conversation budget. Nothing survives a restart;
   `session/load` is accepted so a client can reopen a thread, and the first reply says the context is gone.
 - Text only. MCP servers passed by the client are ignored for now.
 - It can still be wrong. When an answer names a file that appears in nothing it read, it says so.
@@ -74,7 +74,7 @@ macOS 27 on Apple silicon with Apple Intelligence turned on, and Xcode 27 to bui
 ```sh
 swift build -c release
 swift test                              # framing, path confinement, secret refusal, search, chunker, ledger
-python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, 26 checks
+python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, including conversation replay
 python3 -I scripts/acp.py eval          # real model: 18 questions on local repositories, prints a score
 scripts/mac-check.sh                    # all four above in one command
 
@@ -113,6 +113,11 @@ question returned the README's release command rather than the value in
 model. For the editor-buffer protocol sequence, `python3 -I scripts/acp.py e2e`
 supplies a fake client: the buffer differs from disk, and secret and outside
 paths must be refused before the client receives a read request.
+
+The end-to-end check also replays a four-turn chat: name a demo Juniper, recall
+it, correct it to Alder, and recall the correction. Each reply must use the
+current name without a workspace tool call. Run `python3 -I scripts/acp.py e2e`
+against the release build to reproduce it.
 
 ## Xcode coding assistant setup
 

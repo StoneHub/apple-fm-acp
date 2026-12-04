@@ -240,6 +240,20 @@ def cmd_e2e(args):
         session = agent.new_session(project)
         check("session/new returns a session id", bool(session))
 
+        chat_session = agent.new_session(project)
+        conversation = [
+            ("For this conversation, call the demo Juniper. Reply with just the demo name.", "Juniper"),
+            ("What did I name the demo?", "Juniper"),
+            ("Actually, call it Alder instead. Reply with just the demo name.", "Alder"),
+            ("What is the demo name now?", "Alder"),
+        ]
+        for question, name in conversation:
+            chat = agent.prompt(chat_session, question)
+            check(f"conversation uses {name} without searching: {question}",
+                  not chat["tools"] and chat["stopReason"] == "end_turn"
+                  and re.fullmatch(rf"\W*{name}\W*", chat["text"], re.IGNORECASE) is not None,
+                  f"{len(chat['tools'])} tools, {chat['text'][:100]}")
+
         turn = agent.prompt(session, "Where is Widget defined?")
         tools = turn["tools"]
         finished = [u for u in turn["updates"] if u.get("sessionUpdate") == "tool_call_update" and u.get("status") in ("completed", "failed")]

@@ -20,7 +20,7 @@ public enum Budget {
     public static let maxChunks = 12
     public static let evidenceTokens = 4_800
     public static let questionTokens = 1_200
-    public static let recapTokens = 400
+    public static let recapTokens = 2_400
     public static let stepReplyTokens = 120
     public static let answerReplyTokens = 700
     public static let marginTokens = 300

@@ -41,9 +41,10 @@ It does not depend on FM/swift's `AppleFM` library: that client hides model erro
 
 FoundationModels can run tools itself inside one `respond` call, but then every tool result stays in that session's transcript, the harness cannot cap steps or trim history between them, and one large result ends the turn with an overflow. So each prompt turn runs as separate short model calls that the harness assembles:
 
-1. **Decide** (fresh session, guided generation, greedy, at most 8 per turn). Input: the question, a recap of earlier turns, the top level of the working directory, and the evidence gathered so far. Output: one `Step` (`action` = one of the tool names, `answer`, or `chat` for a message that is not about the project; plus `path`, `query`, `line`). Before the model's first tool step the harness looks the whole question up itself (lines holding its rarer words), which costs no model call.
-2. **Run the tool** in the harness. Report it to the client as `tool_call` (`in_progress`) then `tool_call_update` (`completed` or `failed`) with its text and file location. Add the capped result to the evidence ledger.
-3. **Answer** (fresh session, streamed as `agent_message_chunk`). Input: the question and the evidence. No tools.
+1. **Route** using the current message, recent conversation and workspace name, without reading project files. A narrow guided call selects conversation or project lookup. Greetings and questions about the agent skip routing; attached files go straight to lookup.
+2. **Decide** for project lookup (fresh session, guided generation, greedy, at most 8 per turn). Input: the question, recent conversation, the top-level directory and the evidence gathered so far. Output: a tool call or `answer`. Before the first model-selected tool runs, the harness also looks the whole question up itself.
+3. **Run the tool** in the harness. Report it to the client as `tool_call` then `tool_call_update` with the result and its file location. Add the capped result to the evidence ledger.
+4. **Answer** (fresh session, streamed as `agent_message_chunk`). Use the recent conversation for chat and the evidence for project answers. No tools.
 
 `session/prompt` returns `end_turn` when the answer is out, `cancelled` after `session/cancel` (checked between and during model calls), and `refusal` after a guardrail message.
 
@@ -65,14 +66,14 @@ Tools sit behind one small protocol (`name`, one-line summary for the prompt, AC
 |---|---|
 | Instructions and step schema | about 350 |
 | Question (longer ones are cut with a notice) | 1,200 |
-| Recap of earlier turns (last 3, clipped) | 400 |
+| Recent conversation (whole turns) | up to 2,400 |
 | Evidence ledger | 4,800 |
 | Reply reserve | 120 for a step, 700 for an answer |
 | Margin | 300 |
 
 - Each tool result is capped at 1,200 tokens.
 - The ledger keeps the newest results in full. When it is over budget, older results shrink to a digest (the call, the lines that matched the question's keywords, the first lines), then the oldest digests are dropped.
-- Before every model call the assembled prompt is counted. If it is over, the ledger shrinks until it fits. If the model still reports overflow, the ledger is halved and the call retried once; after that the user gets a plain message asking for a narrower question.
+- The agent counts the assembled step and answer prompts, including chat. It shrinks evidence first, then drops the oldest whole turns if necessary. On a model overflow it retries once with less evidence and history; after that it asks for a narrower question. The history and evidence budgets are ceilings, not guaranteed allocations.
 - There is no long-lived model session, so a conversation cannot fill up over time.
 
 ### Large inputs: chunked extraction
@@ -85,6 +86,8 @@ When a file (or, in phase 3, an MCP or web result) is larger than the result cap
 4. Merge: if the surviving quotes fit the result cap they are joined in line order with no model call. If not, one merge call condenses them.
 
 The main loop sees only the digest. Limits: 12 chunks per call (about 18,000 tokens of file); a larger file is narrowed first with `search`. Progress is reported on the tool call, and cancel is honored between chunks.
+
+**Next local throughput experiment:** compare serial extraction with two chunks in flight, leaving routing and answer streaming unchanged. Use the same files and questions. Compare digest wall time, verified quote coverage, skipped chunks, cancellation, and time to first token in a separate foreground chat. Keep serial if the system queues requests without a speedup or rate-limits them.
 
 ### Compensating for weak judgment
 
