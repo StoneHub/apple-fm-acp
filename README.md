@@ -64,8 +64,9 @@ the file, so the digest holds only text that is really there.
 - A foreground chat can interrupt a large-file scan in another Apple FM ACP process on the same
   Mac. The scan keeps verified results from finished chunks and retries only the interrupted chunk
   after chat. This does not control inference started by other apps.
-- Between questions it keeps recent turns verbatim up to a 2,400-token conversation budget. Nothing survives a restart;
-  `session/load` is accepted so a client can reopen a thread, and the first reply says the context is gone.
+- Between questions it keeps recent turns verbatim up to a 2,400-token conversation budget. Those turns are saved
+  per session in `~/Library/Application Support/apple-fm-acp/sessions` (owner-only, removed after 30 days unused;
+  `APPLE_FM_ACP_STATE_DIR` moves it), so `session/load` or `session/resume` after a restart restores them.
 - Text only. MCP servers passed by the client are ignored for now.
 - It can still be wrong. When an answer names a file that appears in nothing it read, it says so.
 
@@ -148,11 +149,11 @@ Checked against the ACP client bundled in T3 Code (Beta) 0.1.9.
 - Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout. The agent exits when stdin closes.
 - `initialize`: T3 sends `protocolVersion: 2` together with the v1 fields and treats a reply without an `info`
   key as ACP v1. This agent answers `protocolVersion: 1` with `agentInfo`, `agentCapabilities`
-  (`loadSession: true`, no image/audio/embedded context, no MCP transports) and `authMethods: []`.
+  (`loadSession: true`, `sessionCapabilities.resume`, no image/audio/embedded context, no MCP transports) and `authMethods: []`.
 - T3 advertises `fs.readTextFile: false`, `fs.writeTextFile: false` and `terminal: false` to local ACP agents, so
   the agent reads files itself. When a client advertises `fs.readTextFile: true` (such as Xcode), `read_file`
   reads through `fs/read_text_file` after `Workspace` confinement and secret-file refusal pass, falling back to disk on error.
-- `session/new` and `session/load` take `cwd`; `mcpServers` is ignored.
+- `session/new`, `session/load` and `session/resume` take `cwd`; `mcpServers` is ignored.
 - `session/prompt` streams `session/update` notifications: `tool_call` (`in_progress`, kind `search` or `read`,
   `rawInput`), `tool_call_update` (progress titles, then `completed` or `failed` with text content and
   `locations`), and `agent_message_chunk`. The response carries `stopReason`: `end_turn`, or `cancelled` after

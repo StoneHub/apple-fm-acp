@@ -299,3 +299,38 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     #expect(prompt.message == request)
     #expect(!prompt.truncated)
 }
+
+// MARK: Session memory
+
+@Test func savedTurnsComeBackForTheSameSessionAndFolder() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-store-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = SessionStore(directory: dir)
+    let turns = [Turn(user: "Name a tree", assistant: "Maple")]
+    store.save(sessionId: "fm-abc", cwd: "/tmp/project", turns: turns)
+    #expect(SessionStore(directory: dir).load(sessionId: "fm-abc", cwd: "/tmp/project") == turns)
+    #expect(store.load(sessionId: "fm-abc", cwd: "/tmp/other").isEmpty)
+    #expect(store.load(sessionId: "fm-missing", cwd: "/tmp/project").isEmpty)
+    let mode = try FileManager.default.attributesOfItem(atPath: store.file(for: "fm-abc").path)[.posixPermissions] as? Int
+    #expect(mode == 0o600)
+}
+
+@Test func unusualSessionIdsStayInsideTheStore() {
+    let store = SessionStore(directory: URL(fileURLWithPath: "/tmp/fm-store"))
+    let file = store.file(for: "../../etc/passwd")
+    #expect(file.deletingLastPathComponent().path == "/tmp/fm-store")
+    #expect(!file.lastPathComponent.contains(".."))
+}
+
+@Test func pruneRemovesOnlyStaleSessions() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-store-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = SessionStore(directory: dir)
+    store.save(sessionId: "old", cwd: "/p", turns: [Turn(user: "a", assistant: "b")])
+    store.save(sessionId: "new", cwd: "/p", turns: [Turn(user: "c", assistant: "d")])
+    let stale = Date().addingTimeInterval(-SessionStore.maxAge - 60)
+    try FileManager.default.setAttributes([.modificationDate: stale], ofItemAtPath: store.file(for: "old").path)
+    store.prune()
+    #expect(store.load(sessionId: "old", cwd: "/p").isEmpty)
+    #expect(!store.load(sessionId: "new", cwd: "/p").isEmpty)
+}

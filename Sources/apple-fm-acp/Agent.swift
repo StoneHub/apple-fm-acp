@@ -17,16 +17,17 @@ actor AgentSession {
     private let tools: [String: any AgentTool] = [
         "search": SearchTool(), "read_file": ReadFileTool(), "list_dir": ListDirTool()
     ]
-    /// Short copies of recent turns. This is all the agent remembers between prompts.
+    /// Short copies of recent turns. This is all the agent remembers between prompts; `store` keeps it across restarts.
     private var history: [(user: String, assistant: String)] = []
+    private let store: SessionStore?
     private var running: Task<String, any Error>?
-    /// Set when the client reloaded a session after a restart: earlier turns are gone.
+    /// Set when the client reloaded a session after a restart and nothing was saved for it.
     private var pendingNotice: String?
 
     /// What the model says about itself in a plain reply; see `AboutAgent`.
     private let about: String
 
-    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, client: String?, bridge: ClientBridge? = nil, clientReadsFiles: Bool = false) {
+    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, client: String?, bridge: ClientBridge? = nil, clientReadsFiles: Bool = false, store: SessionStore? = nil) {
         self.id = id
         self.workspace = workspace
         self.writer = writer
@@ -34,8 +35,11 @@ actor AgentSession {
         self.clientReadsFiles = clientReadsFiles
         let model = OnDeviceModel()
         self.about = AboutAgent.facts(contextTokens: model.contextSize(), variant: model.variantName(), client: client)
-        self.pendingNotice = restored
-            ? "_The on-device agent does not keep conversations across restarts, so this continues without the earlier context._\n\n"
+        self.store = store
+        let saved = restored ? (store?.load(sessionId: id, cwd: workspace.root) ?? []) : []
+        self.history = saved.map { ($0.user, $0.assistant) }
+        self.pendingNotice = restored && saved.isEmpty
+            ? "_The on-device agent had nothing saved for this thread, so this continues without the earlier context._\n\n"
             : nil
     }
 
@@ -387,5 +391,6 @@ actor AgentSession {
         while !history.isEmpty, await counter.count(recap(history)) > Budget.recapTokens {
             history.removeFirst()
         }
+        store?.save(sessionId: id, cwd: workspace.root, turns: history.map { Turn(user: $0.user, assistant: $0.assistant) })
     }
 }

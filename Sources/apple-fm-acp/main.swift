@@ -56,6 +56,8 @@ final class Sessions: @unchecked Sendable {
 let writer = StdoutWriter()
 let bridge = ClientBridge(writer: writer)
 let sessions = Sessions()
+let sessionStore = SessionStore.standard()
+sessionStore.prune()
 
 func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentSession {
     guard let cwd = params["cwd"]?.stringValue else { throw AgentError("cwd is required", code: JSONRPC.invalidParams) }
@@ -65,7 +67,7 @@ func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentS
     }
     let session = AgentSession(
         id: id, workspace: workspace, writer: writer, restored: restored,
-        client: sessions.clientName, bridge: bridge, clientReadsFiles: sessions.clientReadsFiles
+        client: sessions.clientName, bridge: bridge, clientReadsFiles: sessions.clientReadsFiles, store: sessionStore
     )
     sessions.set(id, session)
     return session
@@ -86,6 +88,7 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
                 "agentInfo": ["name": "apple-fm-acp", "title": "Apple Intelligence (on-device)", "version": .string(agentVersion)],
                 "agentCapabilities": [
                     "loadSession": true,
+                    "sessionCapabilities": ["resume": [:]],
                     "promptCapabilities": ["image": false, "audio": false, "embeddedContext": false],
                     "mcpCapabilities": ["http": false, "sse": false]
                 ],
@@ -98,8 +101,9 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
             // Only the id is logged: params carry the client's MCP servers, whose env holds an authorization header.
             log("session \(session.id) started")
             writer.send(JSONRPC.result(id: id, ["sessionId": .string(session.id)]))
-        case "session/load":
-            // Nothing is persisted, so a loaded session keeps its id but starts with an empty model memory.
+        case "session/load", "session/resume":
+            // Recent turns are saved per session, so a reopened thread picks up where it left off.
+            // History is not streamed back: T3 Code and Xcode keep their own transcript.
             guard let sessionId = params["sessionId"]?.stringValue else { throw AgentError("sessionId is required", code: JSONRPC.invalidParams) }
             if sessions.get(sessionId) == nil { _ = try openSession(id: sessionId, params: params, restored: true) }
             writer.send(JSONRPC.result(id: id, [:]))
