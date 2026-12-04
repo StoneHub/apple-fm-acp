@@ -105,6 +105,15 @@ The 12 are the questions the loop was tuned on, so read that score as "these now
 accuracy figure. Two of the passes are loose: the extension-version answer is right but also quotes an older
 version from another file, and one answer copies a line that the search had clipped.
 
+On 2026-12-04, the consolidation build (`9798898`) passed 17 unit tests and all
+26 protocol checks. The local question suite scored 17/18: the VS Code version
+question returned the README's release command rather than the value in
+`package.json`. Recheck that case with
+`python3 -I scripts/acp.py eval --only vscode-version`; this uses the live
+model. For the editor-buffer protocol sequence, `python3 -I scripts/acp.py e2e`
+supplies a fake client: the buffer differs from disk, and secret and outside
+paths must be refused before the client receives a read request.
+
 ## Xcode coding assistant setup
 
 1. Open **Xcode → Settings → Intelligence → Add an Agent**.
