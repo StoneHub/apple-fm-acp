@@ -42,6 +42,9 @@ public enum FileTools {
         /// Path relative to the working directory, as shown to the model.
         public let shown: String
         public let lines: [String]
+        public init(file: String, shown: String, lines: [String]) {
+            self.file = file; self.shown = shown; self.lines = lines
+        }
     }
 
     public static func load(_ workspace: Workspace, path: String) throws -> LoadedFile {

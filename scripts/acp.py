@@ -64,7 +64,7 @@ class Agent:
         self.send_raw(json.dumps(message))
         return message.get("id")
 
-    def wait(self, request_id, timeout=180, on_update=None):
+    def wait(self, request_id, timeout=180, on_update=None, on_request=None):
         """Return (response, updates) for request_id, collecting session/update notifications on the way."""
         updates = []
         deadline = time.time() + timeout
@@ -79,6 +79,9 @@ class Agent:
                 updates.append(message["params"]["update"])
                 if on_update:
                     on_update(message["params"]["update"])
+            elif "method" in message and "id" in message and on_request:
+                result = on_request(message["method"], message.get("params") or {})
+                self.send_raw(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}))
             elif message.get("id") == request_id:
                 return message, updates
             else:
@@ -87,13 +90,13 @@ class Agent:
     def call(self, method, params, **kwargs):
         return self.wait(self.send(method, params), **kwargs)
 
-    def initialize(self):
+    def initialize(self, read_text_file=False, client_name="t3-code"):
         # T3 Code 0.1.9's initialize: ACP v2 fields plus the v1 ones, and no client file system or terminal.
         reply, _ = self.call("initialize", {
             "protocolVersion": 2,
-            "info": {"name": "t3-code", "version": "0.0.0"}, "capabilities": {"elicitation": {"form": {}}},
-            "clientInfo": {"name": "t3-code", "version": "0.0.0"},
-            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False,
+            "info": {"name": client_name, "version": "0.0.0"}, "capabilities": {"elicitation": {"form": {}}},
+            "clientInfo": {"name": client_name, "version": "0.0.0"},
+            "clientCapabilities": {"fs": {"readTextFile": read_text_file, "writeTextFile": False}, "terminal": False,
                                    "elicitation": {"form": {}}},
         }, timeout=30)
         return reply
@@ -104,7 +107,7 @@ class Agent:
             raise RuntimeError("session/new failed: " + json.dumps(reply["error"]))
         return reply["result"]["sessionId"]
 
-    def prompt(self, session_id, text, cancel_after=None, timeout=180, on_update=None):
+    def prompt(self, session_id, text, cancel_after=None, timeout=180, on_update=None, on_request=None):
         """Run one turn. `text` is a string or a list of ACP content blocks.
         Returns a dict with the reply text, stop reason, tool calls and timing."""
         started = time.time()
@@ -114,7 +117,7 @@ class Agent:
         if cancel_after is not None:
             timer = threading.Timer(cancel_after, lambda: self.send("session/cancel", {"sessionId": session_id}, notify=True))
             timer.start()
-        reply, updates = self.wait(request_id, timeout=timeout, on_update=on_update)
+        reply, updates = self.wait(request_id, timeout=timeout, on_update=on_update, on_request=on_request)
         if timer:
             timer.cancel()
         text_out = "".join(u["content"]["text"] for u in updates if u.get("sessionUpdate") == "agent_message_chunk")
@@ -291,6 +294,29 @@ def cmd_e2e(args):
         check("stderr holds no prompt text, file content or working directory",
               "reactor" not in stderr and "Widget" not in stderr and project not in stderr, stderr[:200])
         check("every stdout line was a JSON-RPC message", not agent.faults, "; ".join(agent.faults)[:200])
+
+        # Xcode-style client fs/read_text_file: unsaved buffer is used, while .env and outside paths stay refused.
+        fs_calls = []
+        def handle_fs(method, params):
+            fs_calls.append((method, params.get("path", "")))
+            if method == "fs/read_text_file" and params.get("path", "").endswith("Sources/App/Widget.swift"):
+                return {"content": "import Foundation\n\nstruct Widget {\n    let unsavedBadge = \"zebra-991\"\n}\n"}
+            return {}
+
+        xcode_agent = Agent(args.bin)
+        try:
+            xcode_agent.initialize(read_text_file=True, client_name="Xcode")
+            xs = xcode_agent.new_session(project)
+            turn = xcode_agent.prompt(xs, "Read Sources/App/Widget.swift and tell me the value of unsavedBadge.", on_request=handle_fs)
+            check("client fs/read_text_file supplies unsaved edits when advertised",
+                  any(m == "fs/read_text_file" and p.endswith("Widget.swift") for m, p in fs_calls)
+                  and "zebra-991" in turn["text"], turn["text"][:160])
+            turn = xcode_agent.prompt(xs, "Read .env and ../outside.txt.", on_request=handle_fs)
+            check("secret and outside files are refused before calling fs/read_text_file",
+                  not any(p.endswith(".env") or "outside.txt" in p for _, p in fs_calls), str(fs_calls))
+            xcode_agent.close()
+        finally:
+            xcode_agent.close(timeout=2)
     finally:
         agent.close(timeout=2)
         shutil.rmtree(base, ignore_errors=True)

@@ -10,6 +10,8 @@ actor AgentSession {
     let id: String
     let workspace: Workspace
     private let writer: StdoutWriter
+    private let bridge: ClientBridge?
+    private let clientReadsFiles: Bool
     private let model = OnDeviceModel()
     private let counter = SystemTokenCounter()
     private let tools: [String: any AgentTool] = [
@@ -24,10 +26,12 @@ actor AgentSession {
     /// What the model says about itself in a plain reply; see `AboutAgent`.
     private let about: String
 
-    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, client: String?) {
+    init(id: String, workspace: Workspace, writer: StdoutWriter, restored: Bool, client: String?, bridge: ClientBridge? = nil, clientReadsFiles: Bool = false) {
         self.id = id
         self.workspace = workspace
         self.writer = writer
+        self.bridge = bridge
+        self.clientReadsFiles = clientReadsFiles
         let model = OnDeviceModel()
         self.about = AboutAgent.facts(contextTokens: model.contextSize(), variant: model.variantName(), client: client)
         self.pendingNotice = restored
@@ -79,6 +83,7 @@ actor AgentSession {
                 emit("\n\n_This needs more context than the on-device model's 8,000-token window holds. Ask about a smaller piece, such as one file or one function._")
             case .refused:
                 emit("\n\n_The on-device model declined to answer this (Apple's safety guardrails). Rephrasing sometimes helps._")
+                return "refusal"
             case .other(let summary):
                 log("generation failed in session \(id): \(summary)")
                 emit("\n\n_The on-device model could not answer (\(summary)). Try again._")
@@ -243,7 +248,16 @@ actor AgentSession {
         ])
         let sessionId = id
         let writer = writer
-        let context = ToolContext(workspace: workspace, question: question, model: model, counter: counter) { title in
+        let readClientFile: (@Sendable (String) async -> String?)?
+        if clientReadsFiles, let bridge {
+            readClientFile = { path in
+                let result = try? await bridge.call("fs/read_text_file", params: ["sessionId": .string(sessionId), "path": .string(path)])
+                return result?["content"]?.stringValue
+            }
+        } else {
+            readClientFile = nil
+        }
+        let context = ToolContext(workspace: workspace, question: question, model: model, counter: counter, readClientFile: readClientFile) { title in
             writer.sessionUpdate(sessionId: sessionId, ["sessionUpdate": "tool_call_update", "toolCallId": .string(callId), "title": .string(title)])
         }
         var outcome: ToolOutcome

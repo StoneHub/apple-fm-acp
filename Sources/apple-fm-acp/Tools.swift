@@ -25,8 +25,27 @@ struct ToolContext: Sendable {
     let question: String
     let model: OnDeviceModel
     let counter: any TokenCounter
+    /// Optional client-provided file read (`fs/read_text_file`) for unsaved editor buffers. Always called after
+    /// `Workspace.resolve` has checked path confinement and secret-file refusal.
+    let readClientFile: (@Sendable (String) async -> String?)?
     /// Reports progress on the running tool call (shown by the client as its title).
     let progress: @Sendable (String) -> Void
+
+    init(
+        workspace: Workspace,
+        question: String,
+        model: OnDeviceModel,
+        counter: any TokenCounter,
+        readClientFile: (@Sendable (String) async -> String?)? = nil,
+        progress: @Sendable @escaping (String) -> Void
+    ) {
+        self.workspace = workspace
+        self.question = question
+        self.model = model
+        self.counter = counter
+        self.readClientFile = readClientFile
+        self.progress = progress
+    }
 }
 
 struct ToolOutcome: Sendable {
@@ -120,7 +139,7 @@ struct ReadFileTool: AgentTool {
     func title(_ input: ToolInput) -> String { "Read \(shownPath(input.path))" + (input.line > 1 ? ":\(input.line)" : "") }
 
     func run(_ input: ToolInput, _ context: ToolContext) async throws -> ToolOutcome {
-        let loaded = try FileTools.load(context.workspace, path: input.path)
+        let loaded = try await loadFile(input.path, context: context)
         let cap = Budget.characters(forTokens: Budget.toolResultTokens)
         func outcome(_ text: String, found: Bool, line: Int?) -> ToolOutcome {
             let evidence = Evidence(kind: .read, call: call(input), text: text, found: found, paths: [loaded.shown], readPath: loaded.shown)
@@ -137,6 +156,24 @@ struct ReadFileTool: AgentTool {
         if await context.counter.count(whole.text) <= Budget.toolResultTokens { return outcome(whole.text, found: true, line: 1) }
         let digest = try await Extractor.digest(of: loaded, context: context, maxCharacters: cap)
         return outcome(digest.text, found: digest.found, line: digest.firstLine)
+    }
+
+    private func loadFile(_ path: String, context: ToolContext) async throws -> FileTools.LoadedFile {
+        // Always enforce realpath confinement and secret-file refusal before consulting the client or disk.
+        let resolved = try context.workspace.resolve(path)
+        let shown = context.workspace.relative(resolved)
+        var isDirectory: ObjCBool = false
+        FileManager.default.fileExists(atPath: resolved, isDirectory: &isDirectory)
+        guard !isDirectory.boolValue else { throw WorkspaceError.notAFile(shown) }
+        if let readClientFile = context.readClientFile,
+           let text = await readClientFile(resolved),
+           text.utf8.count <= FileTools.maxFileBytes,
+           !text.utf8.contains(0) {
+            var lines = text.components(separatedBy: "\n")
+            if lines.last == "" { lines.removeLast() }
+            return FileTools.LoadedFile(file: resolved, shown: shown, lines: lines)
+        }
+        return try FileTools.load(context.workspace, path: path)
     }
 }
 

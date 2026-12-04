@@ -1,7 +1,7 @@
 # apple-fm-acp
 
 An [Agent Client Protocol](https://agentclientprotocol.com) agent backed by Apple's on-device Foundation Model
-(Apple Intelligence). An ACP client such as T3 Code starts it as a child process and talks to it over
+(Apple Intelligence). An ACP client such as T3 Code or Xcode's coding assistant starts it as a child process and talks to it over
 stdin/stdout, so the Mac's built-in model works as an offline, free assistant. No server, no background
 process, no network, no account.
 
@@ -74,7 +74,7 @@ macOS 27 on Apple silicon with Apple Intelligence turned on, and Xcode 27 to bui
 ```sh
 swift build -c release
 swift test                              # framing, path confinement, secret refusal, search, chunker, ledger
-python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, 24 checks
+python3 -I scripts/acp.py e2e           # real model: drives the binary as a fake ACP client, 26 checks
 python3 -I scripts/acp.py eval          # real model: 18 questions on local repositories, prints a score
 scripts/mac-check.sh                    # all four above in one command
 
@@ -105,6 +105,14 @@ The 12 are the questions the loop was tuned on, so read that score as "these now
 accuracy figure. Two of the passes are loose: the extension-version answer is right but also quotes an older
 version from another file, and one answer copies a line that the search had clipped.
 
+## Xcode coding assistant setup
+
+1. Open **Xcode → Settings → Intelligence → Add an Agent**.
+2. Set **Name** to `Apple Intelligence`, **Executable** to `/Users/<you>/.local/bin/apple-fm-acp` (use the full path; Xcode does not expand `~`), and leave **Interpreter**, **Arguments**, and **Environment Variables** empty.
+3. Click **Add**, then pick **Apple Intelligence** in the coding assistant.
+
+When a client advertises `clientCapabilities.fs.readTextFile: true` (as Xcode does), `read_file` asks the client for the buffer first so unsaved edits are included, after path confinement and secret-file refusal have passed.
+
 ## T3 Code setup
 
 1. **Settings → Providers**, the "Apple Intelligence" provider (driver `acpRegistry`, source **Local**).
@@ -124,7 +132,8 @@ Checked against the ACP client bundled in T3 Code (Beta) 0.1.9.
   key as ACP v1. This agent answers `protocolVersion: 1` with `agentInfo`, `agentCapabilities`
   (`loadSession: true`, no image/audio/embedded context, no MCP transports) and `authMethods: []`.
 - T3 advertises `fs.readTextFile: false`, `fs.writeTextFile: false` and `terminal: false` to local ACP agents, so
-  the agent reads files itself.
+  the agent reads files itself. When a client advertises `fs.readTextFile: true` (such as Xcode), `read_file`
+  reads through `fs/read_text_file` after `Workspace` confinement and secret-file refusal pass, falling back to disk on error.
 - `session/new` and `session/load` take `cwd`; `mcpServers` is ignored.
 - `session/prompt` streams `session/update` notifications: `tool_call` (`in_progress`, kind `search` or `read`,
   `rawInput`), `tool_call_update` (progress titles, then `completed` or `failed` with text content and
@@ -144,3 +153,12 @@ Checked against the ACP client bundled in T3 Code (Beta) 0.1.9.
 Tools sit behind one protocol (`AgentTool`) with an access level: `readOnly` now, `needsPermission` for the
 phase 2 edit and run tools (each call approved through `session/request_permission`), `external` for phase 3
 MCP and web tools.
+
+## Apple FM projects
+
+Part of the [Apple FM developer tools](https://monroes.tech/work/apple-fm/) family:
+
+- [Apple FM ACP](https://github.com/StoneHub/apple-fm-acp): this offline, read-only ACP agent for T3 Code and Xcode.
+- [Apple FM Swift](https://github.com/StoneHub/apple-fm-swift): native on-device FoundationModels library and JSON helper.
+- [Apple FM Terminal](https://github.com/StoneHub/apple-fm-terminal): request-only shell assistance with reviewed insertion and separate execution.
+- [Apple FM VS Code](https://github.com/StoneHub/apple-fm-vscode): local inline suggestions, refactors and explicit image questions.

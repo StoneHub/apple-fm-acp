@@ -34,6 +34,8 @@ import Testing
     #expect(reply == #"{"id":12,"jsonrpc":"2.0","result":{"stopReason":"end_turn"}}"#)
     let failure = String(decoding: JSONRPC.encodeLine(JSONRPC.error(id: "x", code: -32601, message: "nope")), as: UTF8.self)
     #expect(failure == #"{"error":{"code":-32601,"message":"nope"},"id":"x","jsonrpc":"2.0"}"#)
+    let req = String(decoding: JSONRPC.encodeLine(JSONRPC.request(id: 1, method: "fs/read_text_file", params: ["path": "/tmp/a"])), as: UTF8.self)
+    #expect(try JSONRPC.parse(line: req) == .request(id: 1, method: "fs/read_text_file", params: ["path": "/tmp/a"]))
 }
 
 // MARK: Path confinement and tools

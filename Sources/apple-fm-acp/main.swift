@@ -45,9 +45,16 @@ final class Sessions: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return client }
         set { lock.lock(); client = newValue; lock.unlock() }
     }
+    /// Whether the client advertised `clientCapabilities.fs.readTextFile: true` (e.g. Xcode unsaved buffers).
+    private var readsFiles = false
+    var clientReadsFiles: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return readsFiles }
+        set { lock.lock(); readsFiles = newValue; lock.unlock() }
+    }
 }
 
 let writer = StdoutWriter()
+let bridge = ClientBridge(writer: writer)
 let sessions = Sessions()
 
 func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentSession {
@@ -56,7 +63,10 @@ func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentS
     do { workspace = try Workspace(root: cwd) } catch {
         throw AgentError("Working directory not found: \(cwd)", code: JSONRPC.invalidParams)
     }
-    let session = AgentSession(id: id, workspace: workspace, writer: writer, restored: restored, client: sessions.clientName)
+    let session = AgentSession(
+        id: id, workspace: workspace, writer: writer, restored: restored,
+        client: sessions.clientName, bridge: bridge, clientReadsFiles: sessions.clientReadsFiles
+    )
     sessions.set(id, session)
     return session
 }
@@ -68,6 +78,7 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
             let info = params["clientInfo"]
             let name = (info?["title"]?.stringValue ?? info?["name"]?.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines)
             sessions.clientName = name.map { String($0.prefix(60)) }.flatMap { $0.isEmpty ? nil : $0 }
+            sessions.clientReadsFiles = params["clientCapabilities"]?["fs"]?["readTextFile"]?.boolValue ?? false
             // T3 Code offers ACP v2 and falls back to v1 when the reply has the v1 shape (no `info` key).
             // This agent speaks v1: `session/prompt` answers with the stop reason when the turn ends.
             writer.send(JSONRPC.result(id: id, [
@@ -130,10 +141,10 @@ for try await line in FileHandle.standardInput.bytes.lines {
         if method == "session/cancel", let sessionId = params["sessionId"]?.stringValue {
             await sessions.get(sessionId)?.cancel()
         }
-    case .response:
-        // Replies to agent-to-client requests. None are sent in v1; `session/request_permission` will use this.
-        break
+    case .response(let id, let result, let error):
+        await bridge.resolve(id: id, result: result, error: error)
     case nil:
         writer.send(JSONRPC.error(id: .null, code: JSONRPC.parseError, message: "Parse error"))
     }
 }
+await bridge.failAll()
