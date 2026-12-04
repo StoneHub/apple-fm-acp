@@ -13,6 +13,7 @@ import json
 import os
 import queue
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -281,15 +282,32 @@ def cmd_e2e(args):
         turn = agent.prompt(session, "What is the reactor coolant threshold? It is somewhere in MANUAL.md.")
         check("a fact deep in a large file is found", "47" in turn["text"], turn["text"][:160])
 
-        # Chunked extraction on its own: every line of the digest must be a real line of the file.
+        # A separate scan process must yield to chat and still find the deep line.
         manual = os.path.join(project, "MANUAL.md")
-        digest = subprocess.run([os.path.abspath(args.bin), "--digest", manual, "What is the reactor coolant threshold?"],
-                                capture_output=True, text=True, timeout=240)
+        chat_session = agent.new_session(project)
+        with subprocess.Popen([os.path.abspath(args.bin), "--digest", manual, "What is the reactor coolant threshold?"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as digest:
+            try:
+                ready, _, _ = select.select([digest.stderr], [], [], 30)
+                first = digest.stderr.readline() if ready else ""
+                if "Scanning MANUAL.md" not in first:
+                    raise RuntimeError(f"Scan did not start: {first.strip()}")
+                chat = agent.prompt(chat_session, "For this chat, call the demo Maple. Reply with just the demo name.")
+                scan_out, scan_err = digest.communicate(timeout=240)
+                scan_err = first + scan_err
+                check("a scan in another process yields to chat",
+                      "Paused scan for chat" in scan_err and chat["stopReason"] == "end_turn"
+                      and "maple" in chat["text"].lower() and not chat["tools"],
+                      f"paused={'Paused scan for chat' in scan_err}, chat={chat['text'][:80]}")
+            finally:
+                if digest.poll() is None:
+                    digest.kill()
+        check("the interrupted scan resumes successfully", digest.returncode == 0, scan_err[-150:])
         with open(manual) as f:
             real = f.read().split("\n")
-        rows = [re.match(r"(\d+): (.*)", line) for line in digest.stdout.split("\n")]
+        rows = [re.match(r"(\d+): (.*)", line) for line in scan_out.split("\n")]
         rows = [(int(m.group(1)), m.group(2)) for m in rows if m]
-        parts = digest.stderr.count("Scanning MANUAL.md")
+        parts = scan_err.count("Scanning MANUAL.md")
         check("chunked extraction scans a large file in parts and finds the deep line",
               parts >= 2 and (641, DEEP_FACT) in rows, f"parts={parts} rows={rows[:3]}")
         check("every line in the digest is a real line of the file", bool(rows) and all(real[n - 1] == text for n, text in rows), str(rows[:3]))

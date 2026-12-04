@@ -60,6 +60,9 @@ the file, so the digest holds only text that is really there.
 - One small model: `SystemLanguageModel.default`, 8,192 tokens. Expect about 10 seconds per question.
 - No bigger offline model: macOS picks the tier ("AFM 3 Core" or "AFM 3 Core Advanced") from the hardware, both
   8,192 tokens. Apple's 32K model runs on Private Cloud Compute (online, entitlement, daily quota), so it isn't used.
+- A foreground chat can interrupt a large-file scan in another Apple FM ACP process on the same
+  Mac. The scan keeps verified results from finished chunks and retries only the interrupted chunk
+  after chat. This does not control inference started by other apps.
 - Between questions it keeps recent turns verbatim up to a 2,400-token conversation budget. Nothing survives a restart;
   `session/load` is accepted so a client can reopen a thread, and the first reply says the context is gone.
 - Text only. MCP servers passed by the client are ignored for now.

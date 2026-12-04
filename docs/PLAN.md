@@ -87,7 +87,13 @@ When a file (or, in phase 3, an MCP or web result) is larger than the result cap
 
 The main loop sees only the digest. Limits: 12 chunks per call (about 18,000 tokens of file); a larger file is narrowed first with `search`. Progress is reported on the tool call, and cancel is honored between chunks.
 
-**Next local throughput experiment:** compare serial extraction with two chunks in flight, leaving routing and answer streaming unchanged. Use the same files and questions. Compare digest wall time, verified quote coverage, skipped chunks, cancellation, and time to first token in a separate foreground chat. Keep serial if the system queues requests without a speedup or rate-limits them.
+**Scheduling.** Unrestricted parallel scans delayed foreground chat, so extraction stays
+serial. A per-user advisory lock signals routing and conversation replies across ACP
+processes. Extraction and condensation yield to that signal, cancel only the in-flight
+inference, and retry when chat releases the lock. Completed chunks stay verified and
+cancelling the whole ACP turn still stops work. The lock stores no conversation data and
+is released automatically if a process exits. The `scripts/acp.py e2e` replay runs a
+separate digest process alongside chat and checks both the pause and the recovered quote.
 
 ### Compensating for weak judgment
 

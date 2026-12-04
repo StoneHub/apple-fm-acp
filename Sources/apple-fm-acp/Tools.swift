@@ -191,9 +191,11 @@ enum Extractor {
         var skipped = 0
         for (index, chunk) in split.chunks.enumerated() {
             try Task.checkCancellation()
-            context.progress("Scanning \(loaded.shown), lines \(chunk.first)-\(chunk.last) (part \(index + 1) of \(split.chunks.count))")
             do {
-                let raw = try await context.model.extract(question: context.question, path: loaded.shown, chunk: chunk)
+                let raw = try await InferencePriority.scan(onPause: { context.progress("Paused scan for chat") }) {
+                    context.progress("Scanning \(loaded.shown), lines \(chunk.first)-\(chunk.last) (part \(index + 1) of \(split.chunks.count))")
+                    return try await context.model.extract(question: context.question, path: loaded.shown, chunk: chunk)
+                }
                 quotes += QuoteCheck.verify(raw, lines: loaded.lines, range: chunk.first...chunk.last)
             } catch is ModelFailure {
                 // A refused or failed chunk loses that chunk only.
@@ -213,7 +215,16 @@ enum Extractor {
             // Too many quotes to keep: one more model call picks the best, checked against the file again.
             context.progress("Condensing what was found in \(loaded.shown)")
             let budget = Budget.characters(forTokens: Budget.chunkTokens)
-            if let picked = try? await context.model.merge(question: context.question, quotes: String(body.prefix(budget))) {
+            let input = String(body.prefix(budget))
+            let picked: [Quote]?
+            do {
+                picked = try await InferencePriority.scan(onPause: { context.progress("Paused scan for chat") }) {
+                    return try await context.model.merge(question: context.question, quotes: input)
+                }
+            } catch is ModelFailure {
+                picked = nil
+            }
+            if let picked {
                 let verified = QuoteCheck.verify(picked, lines: loaded.lines, range: 1...total)
                 if !verified.isEmpty { quotes = verified; body = render(quotes) }
             }

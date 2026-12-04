@@ -71,12 +71,11 @@ actor AgentSession {
         }
         var reply = ""
         do {
-            let chat = if prompt.attachments.isEmpty {
-                try await isConversation(prompt.message)
+            if let conversation = try await conversationReply(for: prompt) {
+                reply = conversation
             } else {
-                false
+                reply = try await answerQuestion(prompt.question, chat: false)
             }
-            reply = try await answerQuestion(prompt.question, chat: chat)
             await remember(user: prompt.message, assistant: reply)
             return "end_turn"
         } catch is CancellationError {
@@ -95,6 +94,14 @@ actor AgentSession {
             }
             return "end_turn"
         }
+    }
+
+    private func conversationReply(for prompt: UserPrompt) async throws -> String? {
+        guard prompt.attachments.isEmpty else { return nil }
+        let foreground = try await InferencePriority.beginForeground()
+        defer { InferencePriority.endForeground(foreground) }
+        guard try await isConversation(prompt.message) else { return nil }
+        return try await answerQuestion(prompt.question, chat: true)
     }
 
     /// The step loop, then the streamed answer. Returns the answer text.
@@ -155,6 +162,8 @@ actor AgentSession {
             }
         }
 
+        let foreground = chat && !initialChat ? try await InferencePriority.beginForeground() : nil
+        defer { InferencePriority.endForeground(foreground) }
         let instructions = chat ? OnDeviceModel.chatInstructions(about: about) : OnDeviceModel.answerInstructions
         var text = try await write(instructions: instructions, question: question, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
