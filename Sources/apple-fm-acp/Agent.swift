@@ -98,13 +98,14 @@ actor AgentSession {
     }
 
     /// The step loop, then the streamed answer. Returns the answer text.
-    private func answerQuestion(_ question: String, chat: Bool) async throws -> String {
+    private func answerQuestion(_ question: String, chat initialChat: Bool) async throws -> String {
         var ledger = EvidenceLedger()
         let keywords = FileTools.keywords(question)
-        let listing = chat ? nil : topLevel()
+        let listing = initialChat ? "" : "Project folder top level: \(topLevel())\n\n"
         var steps = 0
         var nudged = false
         var repeats = 0
+        var chat = initialChat
         var cutShort = false
 
         loop: while !chat {
@@ -120,7 +121,10 @@ actor AgentSession {
             steps += 1
             if OnDeviceModel.debug { log("step \(steps): \(step.action.rawValue) query=\(step.query.count)ch path=\(step.path) line=\(step.line)") }
             switch step.action {
-            case .answer:
+            case .chat where ledger.isEmpty:
+                chat = true
+                break loop
+            case .answer, .chat:
                 // The answer gate: one harness-run widening per turn before a thin answer is accepted.
                 if !nudged, try await widen(question: question, ledger: &ledger) {
                     nudged = true
@@ -179,7 +183,7 @@ actor AgentSession {
         var characters = ledger.isEmpty ? 0 : Budget.characters(forTokens: Budget.evidenceTokens) / shrink
         var recent = shrink > 1 ? Array(history.suffix(history.count / 2)) : history
         while true {
-            let findings = characters > 0 ? ledger.render(budgetCharacters: characters, keywords: keywords) : ""
+            let findings = ledger.render(budgetCharacters: characters, keywords: keywords)
             let prompt = build(recap(recent), findings)
             let used = await counter.count(instructions + "\n" + prompt)
             if OnDeviceModel.debug { log("prompt: \(used) tokens, findings budget \(characters) chars, limit \(limit)") }
@@ -203,11 +207,11 @@ actor AgentSession {
         return try await model.route(prompt: prompt) == .conversation
     }
 
-    private func decide(question: String, listing: String?, ledger: EvidenceLedger, keywords: [String], steps: Int) async throws -> Step {
+    private func decide(question: String, listing: String, ledger: EvidenceLedger, keywords: [String], steps: Int) async throws -> Step {
         func prompt(shrink: Int) async throws -> String {
             try await fitted(instructions: OnDeviceModel.stepInstructions, ledger: ledger, keywords: keywords, replyTokens: Budget.stepReplyTokens + 250, shrink: shrink) { recap, findings in
                 """
-                \(listing.map { "Project folder top level: \($0)\n\n" } ?? "")\(recap)Question: \(question)
+                \(listing)\(recap)Question: \(question)
 
                 Findings so far:
                 \(findings)
