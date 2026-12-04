@@ -31,7 +31,8 @@ hit. So the loop lives in the harness, and the model is asked small, separate qu
 Conversation turns can answer without opening project files. A small routing call uses the current message and recent turns, not repository contents. Short greetings and questions about the agent itself ("Hey?", "are you offline?", "what model are you?") skip
 the search and get a plain reply with a few facts: which on-device model and tier, offline, context size, limits.
 When a client sends several text blocks, long ones ahead of the last are its own context (Xcode's guidance) and
-are dropped; attached files become paths the tools can open. stderr logs each prompt's block kinds and sizes.
+are dropped; T3's user-request wrapper is unpacked and its trailing runtime guidance is ignored.
+Attached files become paths the tools can open. stderr logs each prompt's block kinds and sizes.
 
 A file too large to show whole is read by chunked extraction: about 1,500 tokens at a time, each chunk in its
 own tool-less model call that returns the lines relevant to the question. Every returned line is checked against

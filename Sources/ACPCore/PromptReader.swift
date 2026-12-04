@@ -32,7 +32,9 @@ public enum PromptReader {
             case "text":
                 let text = (block["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 kinds.append("text \(text.count)")
-                if !text.isEmpty { pieces.append(text) }
+                if blocks.count > 1, text.hasPrefix("<runtime_info>In case you're asked: you are running in T3 Code through "),
+                   text.contains("</runtime_info>") { continue }
+                if !text.isEmpty { pieces.append(t3UserRequest(in: text)) }
             case "resource_link", "resource":
                 let uri = block["uri"]?.stringValue ?? block["resource"]?["uri"]?.stringValue ?? "attachment"
                 let path = displayPath(uri)
@@ -57,6 +59,16 @@ public enum PromptReader {
         if truncated { message = String(message.prefix(cap)) }
         let shape = "\(blocks.count) blocks [\(kinds.joined(separator: ", "))], message \(message.count)"
         return UserPrompt(message: message, attachments: attachments, truncated: truncated, shape: shape)
+    }
+
+    // T3 can wrap the user text in its own guidance and append a separate runtime block.
+    // Neither is the user's message; Xcode's leading blocks still follow the rules above.
+    private static func t3UserRequest(in text: String) -> String {
+        let separator = "</t3_code_instructions>\n\n<user_request>\n"
+        let end = "\n</user_request>"
+        guard text.hasPrefix("<t3_code_instructions>"), text.hasSuffix(end),
+              let boundary = text.range(of: separator) else { return text }
+        return String(text[boundary.upperBound...].dropLast(end.count))
     }
 
     static func displayPath(_ uri: String) -> String {

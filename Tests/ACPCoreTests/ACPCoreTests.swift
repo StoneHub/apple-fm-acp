@@ -287,3 +287,15 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     #expect(prompt.message == "Hey?" && !prompt.truncated)
     #expect(AboutAgent.wantsPlainReply(prompt.message))
 }
+
+
+@Test func t3RuntimeInstructionsDoNotReplaceTheUserRequest() {
+    let request = "For this conversation, call the demo Maple."
+    let prompt = PromptReader.read([
+        ["type": "text", "text": "Earlier app context."],
+        ["type": "text", "text": .string("<t3_code_instructions>\nClient guidance\n</t3_code_instructions>\n\n<user_request>\n" + request + "\n</user_request>")],
+        ["type": "text", "text": "<runtime_info>In case you're asked: you are running in T3 Code through the ACP harness.</runtime_info>"]
+    ], cap: 80)
+    #expect(prompt.message == request)
+    #expect(!prompt.truncated)
+}
