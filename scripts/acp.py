@@ -252,7 +252,9 @@ def cmd_e2e(args):
             chat = agent.prompt(chat_session, question)
             check(f"conversation uses {name} without searching: {question}",
                   not chat["tools"] and chat["stopReason"] == "end_turn"
-                  and re.fullmatch(rf"\W*{name}\W*", chat["text"], re.IGNORECASE) is not None,
+                  and re.search(rf"\b{name}\b", chat["text"], re.IGNORECASE) is not None
+                  # A sentence is fine ("You named the demo Juniper."); the other name is not.
+                  and not re.search("Alder" if name == "Juniper" else "Juniper", chat["text"], re.IGNORECASE),
                   f"{len(chat['tools'])} tools, {chat['text'][:100]}")
 
         turn = agent.prompt(session, "Where is Widget defined?")
