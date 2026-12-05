@@ -1,3 +1,4 @@
 .build/
 .swiftpm/
 __pycache__/
+release/
