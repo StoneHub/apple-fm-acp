@@ -239,6 +239,8 @@ actor AgentSession {
         if AboutAgent.wantsPlainReply(message) { return true }
         // An overview comes from the project's docs even when an earlier reply already tried one.
         if AboutAgent.asksForOverview(message) { return false }
+        // A name from the code ("what does mentionsTogether do?") is a code question; the router called it chat.
+        if FileTools.namesIdentifier(workspace, message: message) { return false }
         let projectName = URL(fileURLWithPath: workspace.root).lastPathComponent
         let prompt = try await fitted(instructions: OnDeviceModel.routeInstructions, ledger: EvidenceLedger(), keywords: [], replyTokens: Budget.stepReplyTokens) { recap, _ in
             "Workspace name: \(projectName)\n\n" + recap + "Current user message: " + message
@@ -247,8 +249,10 @@ actor AgentSession {
         // The small router guesses "conversation" for project rules it has never seen, then the chat model invents
         // an answer. When the project has a line with the question's words and the chat so far does not, look first.
         let said = history.map { ($0.user + " " + $0.assistant).lowercased() }.joined(separator: " ")
-        let inChat = FileTools.keywords(message).contains { said.contains(FileTools.stem($0)) }
-        if !inChat, FileTools.mentionsTogether(workspace, message: message) {
+        // Most of the question's words, not just one: "call" or "model" turn up in almost any earlier reply.
+        let words = FileTools.keywords(message)
+        let inChat = words.filter { said.contains(FileTools.stem($0)) }.count * 2 > words.count
+        if !inChat, AboutAgent.isQuestion(message), FileTools.mentionsTogether(workspace, message: message) {
             if OnDeviceModel.debug { log("route: conversation overruled by a project match") }
             return false
         }

@@ -35,6 +35,17 @@ public enum AboutAgent {
         return text.contains("overview") || overviewAsks.contains(where: text.contains)
     }
 
+    static let questionStarts: Set<String> = ["what", "what's", "whats", "where", "where's", "which", "who", "why", "how",
+        "when", "is", "are", "does", "do", "can", "could", "should", "will", "would", "did", "explain", "show", "find", "list", "tell"]
+
+    /// A question or a request to look something up, as opposed to a statement like "my horse is named Juniper".
+    public static func isQuestion(_ message: String) -> Bool {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasSuffix("?") { return true }
+        let first = text.split(whereSeparator: { $0 == " " || $0 == "," }).first.map(String.init) ?? ""
+        return questionStarts.contains(first)
+    }
+
     /// Facts the model is given when it talks about itself.
     public static func facts(contextTokens: Int, variant: String?, client: String?) -> String {
         """

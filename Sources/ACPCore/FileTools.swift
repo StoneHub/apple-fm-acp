@@ -10,7 +10,9 @@ public enum FileTools {
     public static let maxFilesScanned = 5_000
     /// Directories a search never enters.
     public static let skippedDirectories: Set<String> = [
-        ".git", "node_modules", ".build", "build", ".swiftpm", "DerivedData", "dist", ".next", "Pods", ".venv", "__pycache__"
+        ".git", "node_modules", ".build", "build", ".swiftpm", "DerivedData", "dist", ".next", "Pods", ".venv", "__pycache__",
+        // Agent settings and skills: long prose that matches almost any question and crowded out the code.
+        ".claude", ".codex", ".cursor", ".agents"
     ]
 
     // MARK: list_dir
@@ -189,6 +191,24 @@ public enum FileTools {
         guard keywords(message).count >= 2,
               let result = try? search(workspace, query: message, path: ".", maxCharacters: 2_000, wordsOnly: true, maxHits: 1) else { return false }
         return !result.hits.isEmpty
+    }
+
+    /// True when the message names a code identifier (camelCase, snake_case or file.ext) that appears verbatim in
+    /// the workspace. Such a question is about the code even when the chat already mentioned the name.
+    public static func namesIdentifier(_ workspace: Workspace, message: String) -> Bool {
+        let identifiers = keywords(message).filter(looksLikeIdentifier)
+        guard !identifiers.isEmpty else { return false }
+        let files = collectFiles(workspace, start: workspace.root).paths
+        return identifiers.prefix(3).contains { name in
+            !scan(workspace, files: files, name: name) { $0.range(of: name, options: .literal) != nil }.isEmpty
+        }
+    }
+
+    static func looksLikeIdentifier(_ word: String) -> Bool {
+        guard word.count >= 4 else { return false }
+        if word.contains("_") || word.contains(".") { return true }
+        let scalars = Array(word.unicodeScalars)
+        return zip(scalars, scalars.dropFirst()).contains { CharacterSet.lowercaseLetters.contains($0) && CharacterSet.uppercaseLetters.contains($1) }
     }
 
     /// The part of a long line around the match, so two similar hits can be told apart.

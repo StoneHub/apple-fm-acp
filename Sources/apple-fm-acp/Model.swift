@@ -197,6 +197,12 @@ struct OnDeviceModel: Sendable {
                     onDelta("\n\n" + content)
                 }
                 reply = content
+                if Repetition.isLooping(reply) {
+                    // Stop the stream; the lines already shown stay, so say why it ends here.
+                    let note = "\n\n_Stopped: the on-device model started repeating itself._"
+                    onDelta(note)
+                    return reply + note
+                }
             }
             return reply
         }

@@ -377,3 +377,25 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     #expect(throws: WorkspaceError.self) { try workspace.resolve("acp/.env") }
     #expect(throws: WorkspaceError.self) { try workspace.resolve("acp/../../outside") }
 }
+
+@Test func repeatedLinesAreALoop() {
+    let loop = (42...49).map { "- docs/PLAN.md:\($0): `search` (definition)" }.joined(separator: "\n") + "\n"
+    #expect(Repetition.isLooping(loop))
+    let list = ["- search finds text", "- read_file opens a file", "- list_dir lists a folder", "- answer ends", "- a", "- b", "- c"].joined(separator: "\n") + "\n"
+    #expect(!Repetition.isLooping(list))
+}
+
+@Test func identifiersAreRecognized() {
+    #expect(FileTools.looksLikeIdentifier("mentionsTogether"))
+    #expect(FileTools.looksLikeIdentifier("snake_case"))
+    #expect(FileTools.looksLikeIdentifier("Budget.swift"))
+    #expect(!FileTools.looksLikeIdentifier("horse"))
+    #expect(!FileTools.looksLikeIdentifier("Juniper"))
+}
+
+@Test func statementsAreNotQuestions() {
+    #expect(AboutAgent.isQuestion("where do tokens live"))
+    #expect(AboutAgent.isQuestion("the budget?"))
+    #expect(!AboutAgent.isQuestion("my horse is named Juniper"))
+    #expect(!AboutAgent.isQuestion("remember that the deploy is Friday"))
+}
