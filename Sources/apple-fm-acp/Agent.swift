@@ -14,6 +14,7 @@ actor AgentSession {
     private let clientReadsFiles: Bool
     private let model = OnDeviceModel()
     private let counter = SystemTokenCounter()
+    /// The tools the model can call in a step, by the name it chooses them with.
     private let tools: [String: any AgentTool] = [
         "search": SearchTool(), "read_file": ReadFileTool(), "list_dir": ListDirTool()
     ]
@@ -158,7 +159,7 @@ actor AgentSession {
                 if ledger.isEmpty {
                     // Before the model's first step, look the whole question up. The model picks search words
                     // badly (often one generic name), and this costs no model call.
-                    try await run(QuestionSearchTool(), ToolInput(query: question, path: ".", line: 0), question: question, ledger: &ledger)
+                    try await firstLook(question: question, ledger: &ledger)
                 }
                 var input = ToolInput(query: step.query.trimmingCharacters(in: .whitespacesAndNewlines), path: step.path, line: step.line)
                 if step.action == .search, input.query.isEmpty { input.query = keywords.first ?? question }
@@ -235,12 +236,18 @@ actor AgentSession {
         }
     }
 
+    /// Decides whether a message is chat (true) or a question for the project's files (false). In order: a plain
+    /// reply (a greeting, or about the agent) is chat; an overview question or a name from the code is project; a
+    /// message with nothing to look up is chat; otherwise the router model chooses, and its "conversation" guess is
+    /// overruled when the message is a question the project's files speak to and the chat so far does not.
     private func isConversation(_ message: String) async throws -> Bool {
         if AboutAgent.wantsPlainReply(message) { return true }
         // An overview comes from the project's docs even when an earlier reply already tried one.
         if AboutAgent.asksForOverview(message) { return false }
         // A name from the code ("what does mentionsTogether do?") is a code question; the router called it chat.
         if FileTools.namesIdentifier(workspace, message: message) { return false }
+        // Nothing to look up ("16 + 8", "why?"): the router sent sums to a file search once the chat had history.
+        if FileTools.keywords(message).isEmpty { return true }
         let projectName = URL(fileURLWithPath: workspace.root).lastPathComponent
         let prompt = try await fitted(instructions: OnDeviceModel.routeInstructions, ledger: EvidenceLedger(), keywords: [], replyTokens: Budget.stepReplyTokens) { recap, _ in
             "Workspace name: \(projectName)\n\n" + recap + "Current user message: " + message
@@ -252,7 +259,8 @@ actor AgentSession {
         // Most of the question's words, not just one: "call" or "model" turn up in almost any earlier reply.
         let words = FileTools.keywords(message)
         let inChat = words.filter { said.contains(FileTools.stem($0)) }.count * 2 > words.count
-        if !inChat, AboutAgent.isQuestion(message), FileTools.mentionsTogether(workspace, message: message) {
+        if !inChat, AboutAgent.isQuestion(message),
+           FileTools.mentionsTogether(workspace, message: message) || FileTools.namesDeclaration(workspace, message: message) {
             if OnDeviceModel.debug { log("route: conversation overruled by a project match") }
             return false
         }
@@ -357,6 +365,24 @@ actor AgentSession {
         }
         toolUpdate(update)
         ledger.add(outcome.evidence)
+    }
+
+    /// The harness's look before the model's first step: the question's words against declaration names and file
+    /// lines, then the best-matching declarations opened whole. The small model rarely opens the right function
+    /// itself, and a function fits the window where a fixed slice of its file cuts it in half.
+    private func firstLook(question: String, ledger: inout EvidenceLedger) async throws {
+        let declarations = FileTools.declarations(workspace, question: question)
+        try await run(QuestionSearchTool(declarations: declarations), ToolInput(query: question, path: ".", line: 0), question: question, ledger: &ledger)
+        let named = declarations.filter(\.namesTerm)
+        guard let best = named.first else { return }
+        var open = [best]
+        if let next = named.dropFirst().first(where: { $0.score >= best.score * 0.6 && !($0.path == best.path && $0.first <= best.last && best.first <= $0.last) }) {
+            open.append(next)
+        }
+        // Best last: the newest finding is the one kept whole and read last.
+        for declaration in open.reversed() {
+            try await run(ReadBlockTool(last: declaration.last), ToolInput(query: "", path: declaration.path, line: declaration.first), question: question, ledger: &ledger)
+        }
     }
 
     /// The model wants to answer. If the findings are thin, do the obvious next look for it, once, and say

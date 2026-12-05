@@ -14,8 +14,13 @@ public struct Evidence: Sendable, Equatable {
     /// The file whose contents were shown, for `read`.
     public let readPath: String?
 
-    public init(kind: Kind, call: String, text: String, found: Bool, paths: Set<String> = [], readPath: String? = nil) {
+    /// Kept whole and shown last however many steps follow: the declaration the harness matched to the question.
+    /// Without this the model's later, wider reads pushed the one right function out of the window.
+    public let pinned: Bool
+
+    public init(kind: Kind, call: String, text: String, found: Bool, paths: Set<String> = [], readPath: String? = nil, pinned: Bool = false) {
         self.kind = kind; self.call = call; self.text = text; self.found = found; self.paths = paths; self.readPath = readPath
+        self.pinned = pinned
     }
 }
 
@@ -52,14 +57,16 @@ public struct EvidenceLedger: Sendable {
         return kept.joined(separator: "\n") + "\n(shortened)"
     }
 
-    /// Numbered findings, oldest first, within `budgetCharacters`. Newest results are kept whole; older ones
-    /// are shortened, and the oldest are left out with a note once there is no room.
+    /// Numbered findings, oldest first and pinned ones last, within `budgetCharacters`. Pinned and newest results
+    /// are kept whole; older ones are shortened, and the oldest are left out with a note once there is no room.
     public func render(budgetCharacters: Int, keywords: [String]) -> String {
         guard !entries.isEmpty else { return "(nothing yet)" }
         var remaining = budgetCharacters
         var blocks: [(index: Int, text: String)] = []
         var dropped = 0
-        for (index, entry) in entries.enumerated().reversed() {
+        // Pinned findings take their room first, then the newest.
+        let order = entries.enumerated().filter(\.element.pinned) + entries.enumerated().reversed().filter { !$0.element.pinned }
+        for (index, entry) in order {
             let header = "[\(index + 1)] \(entry.call) ->\n"
             let full = header + entry.text
             if full.count <= remaining {
@@ -73,7 +80,10 @@ public struct EvidenceLedger: Sendable {
                 dropped += 1
             }
         }
-        var text = blocks.sorted { $0.index < $1.index }.map(\.text).joined(separator: "\n\n")
+        var text = blocks.sorted { a, b in
+            let pa = entries[a.index].pinned, pb = entries[b.index].pinned
+            return pa == pb ? a.index < b.index : !pa
+        }.map(\.text).joined(separator: "\n\n")
         if dropped > 0 { text = "(\(dropped) earlier finding\(dropped == 1 ? "" : "s") left out for space)\n\n" + text }
         return text
     }

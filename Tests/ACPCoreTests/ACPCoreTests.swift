@@ -399,3 +399,169 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     #expect(!AboutAgent.isQuestion("my horse is named Juniper"))
     #expect(!AboutAgent.isQuestion("remember that the deploy is Friday"))
 }
+
+// MARK: Declarations
+
+/// A small code project where the README talks about a limit that the code sets.
+private func makeCodeProject() throws -> (workspace: Workspace, base: String) {
+    let base = NSTemporaryDirectory() + "apple-fm-acp-tests-" + UUID().uuidString
+    let fm = FileManager.default
+    try fm.createDirectory(atPath: base + "/project/Sources", withIntermediateDirectories: true)
+    try "# Demo\n\nThe reply length limit keeps answers short. Model limits become a plain reply.\n"
+        .write(toFile: base + "/project/README.md", atomically: true, encoding: .utf8)
+    try """
+    /// How the window is shared out.
+    public enum Budget {
+        public static let stepReplyTokens = 120
+
+        public static let answerReplyTokens = 700
+    }
+    """.write(toFile: base + "/project/Sources/Budget.swift", atomically: true, encoding: .utf8)
+    try """
+    actor Agent {
+        /// The tools the model can call.
+        private let tools = ["search", "read_file"]
+
+        /// Chat or files: plain replies first, then the router.
+        private func isConversation(_ message: String) -> Bool {
+            let limit = 3
+            switch message {
+            case "hi": return true
+            default: return message.count < limit
+            }
+        }
+
+        func split(
+            lines: [String]
+        ) -> Int {
+            lines.count
+        }
+    }
+
+    let routeInstructions = \"\"\"
+    Decide whether to chat.
+    let fake = 1
+    \"\"\"
+    """.write(toFile: base + "/project/Sources/Agent.swift", atomically: true, encoding: .utf8)
+    return (try Workspace(root: base + "/project"), base)
+}
+
+@Test func identifiersSplitIntoTheirWords() {
+    #expect(FileTools.nameParts("answerReplyTokens") == ["answer", "reply", "tokens"])
+    #expect(FileTools.nameParts("read_file") == ["read", "file"])
+    #expect(FileTools.nameParts("ACPCore") == ["acp", "core"])
+    #expect(FileTools.nameParts("isConversation") == ["is", "conversation"])
+}
+
+@Test func onlyRealDeclarationsAreNamed() {
+    #expect(FileTools.declaredName("    public static let answerReplyTokens = 700")?.name == "answerReplyTokens")
+    #expect(FileTools.declaredName("    private func isConversation(_ message: String) async throws -> Bool {")?.name == "isConversation")
+    #expect(FileTools.declaredName("    case read_file")?.name == "read_file")
+    #expect(FileTools.declaredName("@Test func probe() throws {")?.name == "probe")
+    #expect(FileTools.declaredName("def load(path):")?.name == "load")
+    // Locals, switch cases, comments and prose are not declarations.
+    #expect(FileTools.declaredName("            let limit = 3") == nil)
+    #expect(FileTools.declaredName("        case .answer, .chat:") == nil)
+    #expect(FileTools.declaredName("    // let old = 1") == nil)
+    #expect(FileTools.declaredName("return the function name") == nil)
+}
+
+@Test func aWhereQuestionFindsTheConstantNotTheReadme() throws {
+    let (workspace, base) = try makeCodeProject()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+
+    // No line of code holds two of the question's words; the README does. The declaration still comes first,
+    // by its name parts ("reply"), a synonym ("length" for tokens) and its enclosing type ("limit" for Budget).
+    let found = FileTools.declarations(workspace, question: "where is the reply length limit set?")
+    let top = try #require(found.first)
+    #expect(top.path == "Sources/Budget.swift")
+    #expect(["stepReplyTokens", "answerReplyTokens"].contains(top.name))
+    #expect(top.namesTerm)
+    // A one-line constant is shown with its enclosing type.
+    #expect(top.first == 1 && top.last == 6)
+    #expect(Set(found.prefix(2).map(\.name)) == ["stepReplyTokens", "answerReplyTokens"])
+    #expect(FileTools.rows(for: [top])[0].hasPrefix("Sources/Budget.swift:\(top.line): public static let"))
+    #expect(FileTools.rows(for: [top])[0].contains("[definition]"))
+
+    let block = FileTools.block(try FileTools.load(workspace, path: top.path), first: top.first, last: top.last, maxCharacters: 2_000)
+    #expect(block.text.contains("5:     public static let answerReplyTokens = 700"))
+    #expect(!block.text.contains("\n4: "), "blank lines are left out")
+}
+
+@Test func aHowQuestionFindsTheFunctionAndItsWholeBody() throws {
+    let (workspace, base) = try makeCodeProject()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+
+    // "chat" stands for "conversation", and "project" counts in a short question.
+    let top = try #require(FileTools.declarations(workspace, question: "how does it decide chat vs project?").first)
+    #expect(top.name == "isConversation")
+    // The comment above it through its closing brace; the local `let limit` and `case "hi":` are not declarations.
+    #expect(top.first == 5 && top.last == 12)
+
+    let tools = try #require(FileTools.declarations(workspace, question: "which tools can the model call?").first)
+    #expect(tools.name == "tools")
+    #expect(tools.first == 1 && tools.last == 19, "a one-line member comes with its enclosing type")
+
+    // A signature over several lines keeps its body; text inside a multi-line string declares nothing.
+    let split = try #require(FileTools.declarations(workspace, question: "what does split do?").first)
+    #expect(split.first == 14 && split.last == 18)
+    #expect(FileTools.declarations(workspace, question: "where is fake?").isEmpty)
+    let route = try #require(FileTools.declarations(workspace, question: "where are the route instructions?").first)
+    #expect(route.first == 21 && route.last == 24)
+}
+
+@Test func onlyQuestionsTheCodeNamesOverruleChat() throws {
+    let (workspace, base) = try makeCodeProject()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+
+    #expect(FileTools.namesDeclaration(workspace, message: "which tools can the model call?"))
+    #expect(!FileTools.namesDeclaration(workspace, message: "what's my horse's name?"))
+    #expect(!FileTools.namesDeclaration(workspace, message: "what is the capital of France?"))
+    // One matching word of three is not enough.
+    #expect(!FileTools.namesDeclaration(workspace, message: "how do I sort tools in python?"))
+    #expect(FileTools.keywords("16 + 8").isEmpty)
+}
+
+@Test func pinnedFindingsStayWholeAndComeLast() {
+    var ledger = EvidenceLedger()
+    let body = (1...30).map { "\($0): let value\($0) = \($0)" }.joined(separator: "\n")
+    ledger.add(Evidence(kind: .read, call: "read_file A.swift lines 1-30", text: body, found: true, readPath: "A.swift", pinned: true))
+    for index in 1...4 {
+        let filler = (1...60).map { "\($0): filler line \(index)" }.joined(separator: "\n")
+        ledger.add(Evidence(kind: .read, call: "read_file F\(index).swift", text: filler, found: true, readPath: "F\(index).swift"))
+    }
+    let text = ledger.render(budgetCharacters: 2_600, keywords: [])
+    #expect(text.contains("30: let value30 = 30"), "the pinned finding is not shortened")
+    #expect(text.hasSuffix("30: let value30 = 30"), "and is shown last")
+    #expect(text.count <= 2_700)
+}
+
+@Test func aLineQuotingAQuestionRanksBelowTheLineThatAnswers() throws {
+    let (workspace, base) = try makeProject()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    try "// Routes \"where does the cache get flushed?\" to the files.\n".write(toFile: workspace.root + "/Sources/App/Router.swift", atomically: true, encoding: .utf8)
+
+    #expect(FileTools.quotesQuestion(#"ask("where do credentials live?")"#))
+    #expect(!FileTools.quotesQuestion(#"let ok = flag ? "yes" : "no""#))
+    let result = try FileTools.search(workspace, query: "where does the cache get flushed?", path: ".", maxCharacters: 2_000, wordsOnly: true)
+    #expect(result.hits.map(\.path) == ["NOTES.md"])
+    // A plain search still finds the line, after the ones that are not quoted questions.
+    let literal = try FileTools.search(workspace, query: "cache", path: ".", maxCharacters: 2_000)
+    #expect(literal.hits.map(\.path) == ["NOTES.md", "Sources/App/Router.swift"])
+    // With no line holding two of the words, the longest word is looked up alone; that is not "mentioned together".
+    let lone = try FileTools.search(workspace, query: "which widget is purple?", path: ".", maxCharacters: 2_000, wordsOnly: true)
+    #expect(lone.mode == "longest word" && lone.hits.contains { $0.path == "Sources/App/Widget.swift" })
+    #expect(!FileTools.mentionsTogether(workspace, message: "which widget is purple?"))
+}
+
+@Test func theWorkingDirectoryIsSearchedBeforeAttachedFolders() throws {
+    let (workspace, base) = try makeProject()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    // The attached folder sorts before the project by path; its equal hit still comes second.
+    let extra = base + "/a-attached"
+    try FileManager.default.createDirectory(atPath: extra, withIntermediateDirectories: true)
+    try "The cache is flushed weekly here.\n".write(toFile: extra + "/OTHER.md", atomically: true, encoding: .utf8)
+    let both = try Workspace(root: workspace.root, additional: [extra])
+    let result = try FileTools.search(both, query: "cache is flushed", path: ".", maxCharacters: 2_000)
+    #expect(result.hits.map(\.path) == ["NOTES.md", "a-attached/OTHER.md"])
+}

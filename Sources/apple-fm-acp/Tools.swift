@@ -89,8 +89,11 @@ struct SearchTool: AgentTool {
     }
 }
 
-/// The harness's own first look: lines that hold the question's rarer words. Not offered to the model.
+/// The harness's own first look: declarations the question's words name, then lines that hold its rarer words.
+/// Not offered to the model.
 struct QuestionSearchTool: AgentTool {
+    /// From `FileTools.declarations`, best first. Listed above the line matches: code outranks prose that mentions it.
+    var declarations: [FileTools.Declaration] = []
     let name = "search"
     let kind = "search"
     let access = ToolAccess.readOnly
@@ -100,10 +103,32 @@ struct QuestionSearchTool: AgentTool {
 
     func run(_ input: ToolInput, _ context: ToolContext) async throws -> ToolOutcome {
         let cap = Budget.characters(forTokens: Budget.toolResultTokens)
-        let result = try FileTools.search(context.workspace, query: input.query, path: input.path, maxCharacters: cap, wordsOnly: true, maxHits: 12)
-        let evidence = Evidence(kind: .search, call: call(input), text: result.text, found: !result.hits.isEmpty, paths: Set(result.hits.map(\.path)))
-        let top = result.hits.first
-        return ToolOutcome(evidence: evidence, path: top.map { context.workspace.mapped($0.path) }, line: top?.line)
+        let rows = FileTools.rows(for: declarations)
+        let head = rows.isEmpty ? "" : "Declarations in the code that match the question, most likely first:\n" + rows.joined(separator: "\n")
+        let result = try FileTools.search(context.workspace, query: input.query, path: input.path, maxCharacters: cap - head.count, wordsOnly: true, maxHits: rows.isEmpty ? 12 : 8)
+        let text = head.isEmpty ? result.text : (result.hits.isEmpty ? head : head + "\n" + result.text)
+        let paths = Set(result.hits.map(\.path)).union(declarations.map(\.path))
+        let evidence = Evidence(kind: .search, call: call(input), text: text, found: !paths.isEmpty, paths: paths)
+        let top = declarations.first.map { ($0.path, $0.line) } ?? result.hits.first.map { ($0.path, $0.line) }
+        return ToolOutcome(evidence: evidence, path: top.map { context.workspace.mapped($0.0) }, line: top?.1)
+    }
+}
+
+/// The harness opening a declaration it found: the function or type itself, not a fixed window. Not offered to the model.
+struct ReadBlockTool: AgentTool {
+    let last: Int
+    let name = "read_file"
+    let kind = "read"
+    let access = ToolAccess.readOnly
+
+    func call(_ input: ToolInput) -> String { "read_file \(shownPath(input.path)) lines \(input.line)-\(last)" }
+    func title(_ input: ToolInput) -> String { "Read \(shownPath(input.path)):\(input.line)-\(last)" }
+
+    func run(_ input: ToolInput, _ context: ToolContext) async throws -> ToolOutcome {
+        let loaded = try FileTools.load(context.workspace, path: input.path)
+        let block = FileTools.block(loaded, first: input.line, last: last, maxCharacters: Budget.characters(forTokens: Budget.toolResultTokens))
+        let evidence = Evidence(kind: .read, call: call(input), text: block.text, found: !loaded.lines.isEmpty, paths: [loaded.shown], readPath: loaded.shown, pinned: true)
+        return ToolOutcome(evidence: evidence, path: loaded.file, line: input.line)
     }
 }
 

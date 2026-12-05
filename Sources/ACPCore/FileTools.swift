@@ -96,7 +96,7 @@ public enum FileTools {
     public struct SearchResult: Sendable {
         public let text: String
         public let hits: [Hit]
-        /// How the query was matched: "exact", "case-insensitive", "words", or "none".
+        /// How the query was matched: "exact", "case-insensitive", "words", "longest word", or "none".
         public let mode: String
     }
 
@@ -104,7 +104,9 @@ public enum FileTools {
         "the", "and", "for", "with", "that", "this", "from", "into", "what", "where", "which", "when", "does", "how",
         "are", "was", "were", "has", "have", "its", "use", "used", "uses", "often", "defined", "definition", "file",
         "files", "code", "project", "repo", "repository", "function", "class", "find", "show", "tell", "about", "many",
-        "much", "there", "their", "they", "you", "your", "can", "will", "would", "should", "not", "any", "all"
+        "much", "there", "their", "they", "you", "your", "can", "will", "would", "should", "not", "any", "all",
+        // "where is X set": the verb, which as a substring matches `Set<`, "offset" and "reset".
+        "set"
     ]
 
     /// Distinct searchable words of a question or query, longest first. Identifiers such as `AppleFMClient`,
@@ -141,6 +143,7 @@ public enum FileTools {
         let files = collectFiles(workspace, start: start)
         let words = keywords(needle)
         var mode = "exact"
+        var lone = ""
         var found: [(hit: Hit, score: Double, focus: String)] = []
         if !wordsOnly || words.count <= 1 {
             let literal = wordsOnly ? (words.first ?? needle) : needle
@@ -153,6 +156,13 @@ public enum FileTools {
         if found.isEmpty, words.count > 1 {
             mode = "words"
             found = wordScan(workspace, files: files.paths, words: words)
+            if found.isEmpty, wordsOnly {
+                // No line holds two of the words. The longest one found is the most telling on its own.
+                for word in words {
+                    found = scan(workspace, files: files.paths, name: word) { $0.range(of: word, options: [.literal, .caseInsensitive]) != nil }
+                    if !found.isEmpty { mode = "longest word"; lone = word; break }
+                }
+            }
         }
         let where_ = workspace.relative(start)
         guard !found.isEmpty else {
@@ -177,7 +187,7 @@ public enum FileTools {
             shown.append(hit)
         }
         let note = mode == "exact" ? "" : mode == "words" ? " (lines with the most telling words)" : " (ignoring case)"
-        let what = mode == "words" ? words.joined(separator: " ") : needle
+        let what = mode == "words" ? words.joined(separator: " ") : mode == "longest word" ? lone : needle
         var result = "Matches for \"\(what)\" in \(where_)\(note), most likely first:\n" + lines.joined(separator: "\n")
         if shown.count < found.count || files.truncated {
             result += "\n(\(found.count - shown.count) more matches not shown)"
@@ -190,7 +200,7 @@ public enum FileTools {
     public static func mentionsTogether(_ workspace: Workspace, message: String) -> Bool {
         guard keywords(message).count >= 2,
               let result = try? search(workspace, query: message, path: ".", maxCharacters: 2_000, wordsOnly: true, maxHits: 1) else { return false }
-        return !result.hits.isEmpty
+        return result.mode == "words" && !result.hits.isEmpty
     }
 
     /// True when the message names a code identifier (camelCase, snake_case or file.ext) that appears verbatim in
@@ -228,9 +238,12 @@ public enum FileTools {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
         // A search from the top covers the attached folders too.
         let starts = start == workspace.root ? workspace.roots : [start]
-        // Collect then sort so results do not depend on directory order.
+        // Collect then sort so results do not depend on directory order. The working directory's files stay ahead
+        // of the attached folders': between equal hits, the project's own rule beats a mention next door.
         var files: [String] = []
         for start in starts {
+        var inRoot: [String] = []
+        defer { files += inRoot.sorted() }
         guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: start), includingPropertiesForKeys: keys) else { continue }
         for case let url as URL in walker {
             let values = try? url.resourceValues(forKeys: Set(keys))
@@ -240,11 +253,11 @@ public enum FileTools {
                 if skippedDirectories.contains(url.lastPathComponent) { walker.skipDescendants() }
                 continue
             }
-            if values?.isRegularFile == true, !SecretFiles.isSecret(workspace.relative(url.path)) { files.append(url.path) }
-            if files.count >= maxFilesScanned { break }
+            if values?.isRegularFile == true, !SecretFiles.isSecret(workspace.relative(url.path)) { inRoot.append(url.path) }
+            if files.count + inRoot.count >= maxFilesScanned { break }
         }
         }
-        return (files.sorted(), files.count >= maxFilesScanned)
+        return (files, files.count >= maxFilesScanned)
     }
 
     static func scan(_ workspace: Workspace, files: [String], name: String, matches: (String) -> Bool) -> [(hit: Hit, score: Double, focus: String)] {
@@ -254,11 +267,18 @@ public enum FileTools {
             let shown = workspace.relative(file)
             let isTest = isTestPath(shown)
             for (index, line) in text.components(separatedBy: "\n").enumerated() where matches(line) {
-                found.append((Hit(path: shown, line: index + 1, text: line, isDefinition: declares(line, name), isTest: isTest), 1, name))
+                found.append((Hit(path: shown, line: index + 1, text: line, isDefinition: declares(line, name), isTest: isTest), quotesQuestion(line) ? 0.5 : 1, name))
                 if found.count >= 400 { return found }
             }
         }
         return found
+    }
+
+    /// A line that quotes a question ("where do credentials live?") in a comment, test or prompt. It holds the
+    /// asker's words, so it matched best, but it is someone asking, not the answer: left out of a question's
+    /// word search and ranked last in the others.
+    static func quotesQuestion(_ line: String) -> Bool {
+        line.range(of: #""[^"]{6,}\?[")]"#, options: .regularExpression) != nil
     }
 
     static func isTestPath(_ path: String) -> Bool {
@@ -285,7 +305,7 @@ public enum FileTools {
                 let mask = stems.map { lowered.contains($0) }
                 var count = 0
                 for (i, hit) in mask.enumerated() where hit { lineCounts[i] += 1; count += 1 }
-                if count >= need, candidates.count < 20_000 {
+                if count >= need, candidates.count < 20_000, !quotesQuestion(line) {
                     candidates.append((Hit(path: shown, line: index + 1, text: line, isDefinition: declares(line, words[0]), isTest: isTest), mask))
                 }
             }
@@ -315,6 +335,282 @@ public enum FileTools {
 
     static func declares(_ line: String, _ needle: String) -> Bool {
         definitionKeywords.contains { line.contains("\($0) \(needle)") }
+    }
+
+    // MARK: declarations
+
+    /// A named declaration in a code file (func, type, case, or a member/top-level let or var) that a question's
+    /// words point at. Line numbers are 1-based.
+    public struct Declaration: Sendable, Equatable {
+        public let path: String
+        public let line: Int
+        public let name: String
+        /// The declaration line, trimmed.
+        public let text: String
+        /// The lines worth showing: the declaration with its comment and body, or for a one-line member the
+        /// enclosing type (a constant means little without its neighbours).
+        public let first: Int
+        public let last: Int
+        public let score: Double
+        /// A question word is part of the declared name, as opposed to only its body or enclosing type.
+        public let namesTerm: Bool
+        /// How many distinct question words the name, enclosing type or body hold.
+        public let covered: Int
+    }
+
+    static let codeExtensions: Set<String> = [
+        "swift", "py", "ts", "tsx", "js", "jsx", "mjs", "kt", "java", "rs", "go", "c", "h", "m", "mm", "cc", "cpp", "hpp",
+        "cs", "rb", "php", "scala", "sh"
+    ]
+    static let declarationModifiers: Set<String> = [
+        "public", "private", "fileprivate", "internal", "open", "static", "final", "override", "mutating", "nonisolated",
+        "indirect", "lazy", "weak", "async", "export", "default", "abstract", "pub", "protected", "readonly", "declare"
+    ]
+    /// Words that stand in for each other often enough in questions about code ("chat" for `isConversation`).
+    static let synonymGroups: [[String]] = [
+        ["chat", "conversation"], ["reply", "response", "answer"], ["limit", "max", "maximum", "cap", "budget"],
+        ["length", "size", "tokens", "characters"], ["stored", "store", "save", "saved", "persist"],
+        ["decide", "choose", "route", "select"], ["delete", "remove"], ["error", "failure", "fail"]
+    ]
+    /// Dropped from a search as filler, but in a short question ("chat vs project") they are the subject.
+    static let softWords: Set<String> = ["project", "code", "file", "function", "class"]
+
+    /// `answerReplyTokens` → answer, reply, tokens; `read_file` → read, file.
+    public static func nameParts(_ identifier: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        let characters = Array(identifier)
+        for (index, character) in characters.enumerated() {
+            guard character.isLetter || character.isNumber else {
+                if !current.isEmpty { parts.append(current); current = "" }
+                continue
+            }
+            // A new word starts at lower→Upper ("replyTokens") and before the last capital of a run ("ACPCore").
+            if character.isUppercase, let previous = current.last,
+               previous.isLowercase || previous.isNumber || (index + 1 < characters.count && characters[index + 1].isLowercase) {
+                parts.append(current); current = ""
+            }
+            current.append(character)
+        }
+        if !current.isEmpty { parts.append(current) }
+        return parts.map { $0.lowercased() }
+    }
+
+    /// The name and keyword a line declares, or nil. `let` and `var` count only on type members and top-level
+    /// lines (`maxValueIndent`), not locals inside a function body.
+    static func declaredName(_ line: String, maxValueIndent: Int = 4) -> (name: String, keyword: String)? {
+        let trimmed = line.drop { $0 == " " || $0 == "\t" }
+        guard let start = trimmed.first, start.isLetter || start == "@" else { return nil }
+        let tokens = trimmed.prefix(200).split(separator: " ", maxSplits: 7, omittingEmptySubsequences: true)
+        for (index, token) in tokens.enumerated().prefix(6) {
+            let word = String(token)
+            if word.hasPrefix("@") || declarationModifiers.contains(word) { continue }
+            // `class func`, `class var`.
+            if word == "class", index + 1 < tokens.count, ["func", "var", "let"].contains(String(tokens[index + 1])) { continue }
+            guard word == "case" || definitionKeywords.contains(word), index + 1 < tokens.count else { return nil }
+            let name = String(tokens[index + 1].prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+            guard name.count >= 2, name.first?.isNumber == false else { return nil }
+            // A switch's `case .x:` or `case x:` is not a declaration.
+            if word == "case", trimmed.hasSuffix(":") { return nil }
+            if ["let", "var", "const"].contains(word), indent(line) > maxValueIndent { return nil }
+            return (name, word)
+        }
+        return nil
+    }
+
+    static func indent(_ line: String) -> Int {
+        var width = 0
+        for character in line {
+            if character == " " { width += 1 } else if character == "\t" { width += 4 } else { break }
+        }
+        return width
+    }
+
+    /// The question's words as matched against declaration names: identifiers split into their parts.
+    static func declarationTerms(_ question: String) -> [String] {
+        var seen = Set<String>()
+        var terms: [String] = []
+        func add(_ word: String) {
+            for part in nameParts(word) where part.count >= 3 && !stopWords.contains(part) {
+                let stemmed = stem(part)
+                if seen.insert(stemmed).inserted { terms.append(stemmed) }
+            }
+        }
+        keywords(question).forEach(add)
+        if terms.count < 3 {
+            for raw in question.lowercased().split(whereSeparator: { !$0.isLetter }) where softWords.contains(String(raw)) {
+                if seen.insert(String(raw)).inserted { terms.append(String(raw)) }
+            }
+        }
+        return Array(terms.prefix(8))
+    }
+
+    static func synonyms(of term: String) -> [String] {
+        synonymGroups.filter { group in group.contains { stem($0) == term } }.flatMap { $0 }.map(stem).filter { $0 != term }
+    }
+
+    /// Declarations in the workspace's code files that the question's words point at, best first. A word in the
+    /// declared name counts most, then one in the enclosing type's name, then one in the comment or body; rare
+    /// words count for more, and a declaration covering more of the question beats one that covers a single word.
+    public static func declarations(_ workspace: Workspace, question: String, limit: Int = 6) -> [Declaration] {
+        let terms = declarationTerms(question)
+        guard !terms.isEmpty else { return [] }
+        let alternates = terms.map(synonyms)
+        let exactNames = Set(keywords(question).filter(looksLikeIdentifier).map { $0.lowercased() })
+        let asksHow = question.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("how")
+        struct Parsed {
+            let path: String; let line: Int; let indent: Int; let name: String; let keyword: String; let text: String
+            let first: Int; let last: Int; let parent: Int?; let body: String; let isTest: Bool
+        }
+        var parsed: [Parsed] = []
+        var lineCounts = [Int](repeating: 0, count: terms.count)
+        var totalLines = 0
+        for file in collectFiles(workspace, start: workspace.root).paths {
+            guard codeExtensions.contains(URL(fileURLWithPath: file).pathExtension.lowercased()), let text = readText(file) else { continue }
+            let shown = workspace.relative(file)
+            let isTest = isTestPath(shown)
+            let lines = text.components(separatedBy: "\n")
+            totalLines += lines.count
+            var inString = false
+            // Indices into `parsed` of the declarations still open at this line, outermost first.
+            var open: [Int] = []
+            for (index, line) in lines.enumerated() {
+                let lowered = line.prefix(2_000).lowercased()
+                for (i, term) in terms.enumerated() where lowered.contains(term) { lineCounts[i] += 1 }
+                let wasInString = inString
+                if (line.components(separatedBy: "\"\"\"").count - 1) % 2 == 1 { inString.toggle() }
+                guard !wasInString, !line.allSatisfy(\.isWhitespace) else { continue }
+                let width = indent(line)
+                let closer = line.drop { $0 == " " || $0 == "\t" }.first.map { ")]}".contains($0) } ?? false
+                // A line at or left of an open declaration ends it, unless it is that declaration's own `}` or `) {`.
+                while let top = open.last, width < parsed[top].indent || (width == parsed[top].indent && !closer) { open.removeLast() }
+                guard let (name, keyword) = declaredName(line) else { continue }
+                while let top = open.last, parsed[top].indent >= width { open.removeLast() }
+                let end = blockEnd(lines, from: index)
+                var docStart = index
+                while docStart > 0, isComment(lines[docStart - 1]) { docStart -= 1 }
+                let body = lines[docStart...end].joined(separator: "\n").prefix(6_000).lowercased()
+                parsed.append(Parsed(path: shown, line: index + 1, indent: width, name: name, keyword: keyword,
+                                     text: line.trimmingCharacters(in: .whitespaces), first: docStart + 1, last: end + 1,
+                                     parent: open.last, body: String(body), isTest: isTest))
+                open.append(parsed.count - 1)
+            }
+        }
+        let weights = lineCounts.map { log(Double(totalLines + 1) / Double($0 + 1)) + 0.2 }
+        func holds(_ parts: [String], _ term: String) -> Bool { parts.contains { $0.hasPrefix(term) || (term.count >= 4 && term.hasPrefix($0) && $0.count >= 4) } }
+        var found: [Declaration] = []
+        for entry in parsed {
+            let own = nameParts(entry.name)
+            let outer = entry.parent.map { nameParts(parsed[$0].name) } ?? []
+            let length = Double(entry.last - entry.first + 1)
+            let bodyFactor = min(1, 30 / length)
+            let isValue = ["let", "var", "const", "case"].contains(entry.keyword)
+            var score = 0.0
+            var covered = 0
+            var namesTerm = false
+            for (i, term) in terms.enumerated() {
+                var best = 0.0
+                // A value whose whole name is the word (`let tools`) says more than a part of a longer name (`ToolInput`).
+                if holds(own, term) { best = own.count == 1 && isValue ? 3 : 2; namesTerm = true }
+                else if alternates[i].contains(where: { holds(own, $0) }) { best = 1.4; namesTerm = true }
+                else if holds(outer, term) { best = 1 }
+                else if alternates[i].contains(where: { holds(outer, $0) }) { best = 0.7 }
+                if best == 0 {
+                    if entry.body.contains(term) { best = 0.5 * bodyFactor }
+                    else if alternates[i].contains(where: entry.body.contains) { best = 0.35 * bodyFactor }
+                }
+                if best > 0 { covered += 1; score += best * weights[i] }
+            }
+            let exact = exactNames.contains(entry.name.lowercased())
+            // A match in the body alone is a mention, which the line search already finds.
+            guard exact || namesTerm else { continue }
+            score *= Double(covered) / Double(terms.count)
+            // "How does it ..." asks for behaviour: a function, not the constant or prompt text beside it.
+            if asksHow, ["func", "def", "function", "fn"].contains(entry.keyword) { score *= 1.3 }
+            if exact { score += 100; namesTerm = true }
+            if entry.isTest { score *= 0.5 }
+            // A one-line member is shown with its enclosing type, or a few lines either side of it in a long one.
+            var first = entry.first, last = entry.last
+            if entry.last - entry.line < 2 {
+                if let parent = entry.parent.map({ parsed[$0] }), parent.last - parent.first < 40 { first = parent.first; last = parent.last }
+                else { first = max(1, min(first, entry.line - 4)); last = entry.line + 8 }
+            }
+            found.append(Declaration(path: entry.path, line: entry.line, name: entry.name, text: entry.text,
+                                     first: first, last: last, score: score, namesTerm: namesTerm, covered: covered))
+        }
+        return Array(found.enumerated().sorted { a, b in
+            a.element.score == b.element.score ? a.offset < b.offset : a.element.score > b.element.score
+        }.map(\.element).prefix(limit))
+    }
+
+    static func isComment(_ line: String) -> Bool {
+        let trimmed = line.drop { $0 == " " || $0 == "\t" }
+        return trimmed.hasPrefix("//") || trimmed.hasPrefix("#") || trimmed.hasPrefix("*") || trimmed.hasPrefix("/*")
+    }
+
+    static let maxBlockLines = 80
+
+    /// Index of the last line of the declaration starting at `from`: everything indented deeper, its own closing
+    /// line, and for a `"""` string everything up to the closing quotes. Works for braces and for indentation.
+    static func blockEnd(_ lines: [String], from: Int) -> Int {
+        let base = indent(lines[from])
+        var inString = (lines[from].components(separatedBy: "\"\"\"").count - 1) % 2 == 1
+        var end = from
+        var index = from + 1
+        while index < lines.count, index - from < maxBlockLines {
+            let line = lines[index]
+            defer { index += 1 }
+            if inString {
+                end = index
+                if (line.components(separatedBy: "\"\"\"").count - 1) % 2 == 1 { inString = false; if indent(line) <= base { break } }
+                continue
+            }
+            if line.allSatisfy(\.isWhitespace) { continue }
+            let width = indent(line)
+            if width > base { end = index; continue }
+            let trimmed = line.drop { $0 == " " || $0 == "\t" }
+            guard width == base, let start = trimmed.first, ")]}".contains(start) else { break }
+            end = index
+            // `) -> T {` opens the body; a bare `}` closes the declaration.
+            if !trimmed.hasSuffix("{") { break }
+        }
+        return end
+    }
+
+    /// Search rows for declarations, in the same `path:line: text` form as other hits. Just the declaration
+    /// line: with its comment alongside, the model answered by repeating the comment.
+    public static func rows(for declarations: [Declaration]) -> [String] {
+        declarations.map { "\($0.path):\($0.line): \(String($0.text.prefix(maxLineCharacters)))  [definition]" }
+    }
+
+    /// Numbered lines `first...last` without blank lines, as many as fit in `maxCharacters`.
+    public static func block(_ loaded: LoadedFile, first: Int, last: Int, maxCharacters: Int) -> (text: String, first: Int, last: Int) {
+        guard !loaded.lines.isEmpty else { return ("\(loaded.shown) is empty.", 0, 0) }
+        let lower = min(max(first, 1), loaded.lines.count), upper = min(max(last, lower), loaded.lines.count)
+        var body: [String] = []
+        var used = 0
+        var shownLast = lower
+        for number in lower...upper {
+            var line = loaded.lines[number - 1]
+            if line.allSatisfy(\.isWhitespace) { continue }
+            if line.count > 400 { line = String(line.prefix(400)) + "..." }
+            let row = "\(number): \(line)"
+            if used + row.count + 1 > maxCharacters - 160, !body.isEmpty { break }
+            body.append(row)
+            used += row.count + 1
+            shownLast = number
+        }
+        var result = "\(loaded.shown) lines \(lower)-\(shownLast) of \(loaded.lines.count):\n" + body.joined(separator: "\n")
+        if shownLast < upper { result += "\n(lines \(shownLast + 1)-\(upper) not shown)" }
+        return (result, lower, shownLast)
+    }
+
+    /// True when a declaration in the code is named by one of the question's words and holds all the others.
+    /// Used with `mentionsTogether` to overrule a "conversation" guess ("how does it decide chat vs project?").
+    public static func namesDeclaration(_ workspace: Workspace, message: String) -> Bool {
+        let terms = declarationTerms(message)
+        guard terms.count >= 2 else { return false }
+        return declarations(workspace, question: message, limit: 1).first.map { $0.namesTerm && $0.covered == terms.count } ?? false
     }
 
     // MARK: shared

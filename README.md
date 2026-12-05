@@ -22,7 +22,9 @@ It is not a coding agent. It cannot edit files, run commands or reach the networ
 The on-device model has an 8,192-token window and weak judgment: left alone it stops early and trusts the first
 hit. So the loop lives in the harness, and the model is asked small, separate questions:
 
-1. The harness looks the question up itself: lines that hold its rarer words, most telling first.
+1. The harness looks the question up itself: declarations whose names match its words (camelCase split, a few
+   synonyms, code ahead of docs), then lines that hold its rarer words. It opens the best-matching function or
+   type whole and keeps it in the findings for the rest of the turn.
 2. The model picks one step at a time (`search`, `read_file`, `list_dir`, or `answer`), at most 8 per question.
    Each is shown in the client as a tool call with its result.
 3. Before a thin answer is accepted the harness opens the best hit, or the README and docs when nothing was found.
