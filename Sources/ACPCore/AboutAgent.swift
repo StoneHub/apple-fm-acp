@@ -22,6 +22,19 @@ public enum AboutAgent {
             || (!words.isDisjoint(with: youWords) && !words.isDisjoint(with: selfWords))
     }
 
+    static let overviewPhrases = [
+        "this project", "this repo", "this codebase", "this workspace", "the project about", "the repo about",
+        "overview", "summarize the project", "summarise the project", "what's in here", "what is in here"
+    ]
+    static let overviewAsks = ["about", "overview", "summar", "purpose", "what is", "what's", "explain", "describe", "does"]
+
+    /// "What is this project about?" and the like: answered from the project's own docs, not a search for the sentence.
+    public static func asksForOverview(_ message: String) -> Bool {
+        let text = message.lowercased()
+        guard text.count <= 120, overviewPhrases.contains(where: text.contains) else { return false }
+        return text.contains("overview") || overviewAsks.contains(where: text.contains)
+    }
+
     /// Facts the model is given when it talks about itself.
     public static func facts(contextTokens: Int, variant: String?, client: String?) -> String {
         """

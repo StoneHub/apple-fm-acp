@@ -119,6 +119,17 @@ actor AgentSession {
         var chat = initialChat
         var cutShort = false
 
+        var answerHint = ""
+        if !chat, AboutAgent.asksForOverview(question) {
+            // Projects explain themselves in a top-level doc; searching for the sentence found stray notes instead.
+            let docs = overviewDocs()
+            // Without this, an earlier wrong overview in the recap won over the doc that was just read.
+            if !docs.isEmpty { answerHint = "\n(Answer from the opening lines of \(docs.joined(separator: " and ")), where the project describes itself, not from earlier replies.)" }
+            for doc in docs {
+                try await run(ReadFileTool(), ToolInput(query: "", path: doc, line: 0), question: question, ledger: &ledger)
+            }
+        }
+
         loop: while !chat {
             try Task.checkCancellation()
             guard steps < Budget.maxSteps else { cutShort = true; break }
@@ -169,7 +180,7 @@ actor AgentSession {
         let foreground = chat && !initialChat ? try await InferencePriority.beginForeground() : nil
         defer { InferencePriority.endForeground(foreground) }
         let instructions = chat ? OnDeviceModel.chatInstructions(about: about) : OnDeviceModel.answerInstructions
-        var text = try await write(instructions: instructions, question: question, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
+        var text = try await write(instructions: instructions, question: question + answerHint, ledger: ledger, keywords: keywords, chat: chat, cutShort: cutShort)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let fallback = "_The on-device model returned no answer. Try rephrasing or asking a narrower question._"
             emit(fallback)
@@ -184,8 +195,13 @@ actor AgentSession {
 
     // MARK: model calls sized to the window
 
-    private func recap(_ turns: [(user: String, assistant: String)]) -> String {
+    private func recap(_ turns: [(user: String, assistant: String)], questionsOnly: Bool = false) -> String {
         guard !turns.isEmpty else { return "" }
+        if questionsOnly {
+            // For answers from the files: the earlier questions give follow-ups their subject, while earlier answers
+            // only anchored the model to its own mistakes (a wrong overview repeated after the right doc was read).
+            return "Earlier questions in this conversation:\n" + turns.map { "- \($0.user)" }.joined(separator: "\n") + "\n\n"
+        }
         // "Assistant", not "You": with "You:" the model read the user's "my horse" lines as its own.
         return "Earlier in this conversation:\n" + turns.map { "User: \($0.user)\nAssistant: \(Self.gist($0.assistant))" }.joined(separator: "\n") + "\n\n"
     }
@@ -199,13 +215,13 @@ actor AgentSession {
 
     /// Fit the complete input, not just the files. Preserve the current question and drop
     /// old turns only after shrinking evidence; never send a prompt we already know is too large.
-    private func fitted(instructions: String, ledger: EvidenceLedger, keywords: [String], replyTokens: Int, shrink: Int = 1, build: (String, String) -> String) async throws -> String {
+    private func fitted(instructions: String, ledger: EvidenceLedger, keywords: [String], replyTokens: Int, shrink: Int = 1, questionsOnly: Bool = false, build: (String, String) -> String) async throws -> String {
         let limit = model.contextSize() - replyTokens - Budget.marginTokens
         var characters = ledger.isEmpty ? 0 : Budget.characters(forTokens: Budget.evidenceTokens) / shrink
         var recent = shrink > 1 ? Array(history.suffix(history.count / 2)) : history
         while true {
             let findings = ledger.render(budgetCharacters: characters, keywords: keywords)
-            let prompt = build(recap(recent), findings)
+            let prompt = build(recap(recent, questionsOnly: questionsOnly), findings)
             let used = await counter.count(instructions + "\n" + prompt)
             if OnDeviceModel.debug { log("prompt: \(used) tokens, findings budget \(characters) chars, limit \(limit)") }
             if used <= limit { return prompt }
@@ -221,16 +237,27 @@ actor AgentSession {
 
     private func isConversation(_ message: String) async throws -> Bool {
         if AboutAgent.wantsPlainReply(message) { return true }
+        // An overview comes from the project's docs even when an earlier reply already tried one.
+        if AboutAgent.asksForOverview(message) { return false }
         let projectName = URL(fileURLWithPath: workspace.root).lastPathComponent
         let prompt = try await fitted(instructions: OnDeviceModel.routeInstructions, ledger: EvidenceLedger(), keywords: [], replyTokens: Budget.stepReplyTokens) { recap, _ in
             "Workspace name: \(projectName)\n\n" + recap + "Current user message: " + message
         }
-        return try await model.route(prompt: prompt) == .conversation
+        guard try await model.route(prompt: prompt) == .conversation else { return false }
+        // The small router guesses "conversation" for project rules it has never seen, then the chat model invents
+        // an answer. When the project has a line with the question's words and the chat so far does not, look first.
+        let said = history.map { ($0.user + " " + $0.assistant).lowercased() }.joined(separator: " ")
+        let inChat = FileTools.keywords(message).contains { said.contains(FileTools.stem($0)) }
+        if !inChat, FileTools.mentionsTogether(workspace, message: message) {
+            if OnDeviceModel.debug { log("route: conversation overruled by a project match") }
+            return false
+        }
+        return true
     }
 
     private func decide(question: String, listing: String, ledger: EvidenceLedger, keywords: [String], steps: Int) async throws -> Step {
         func prompt(shrink: Int) async throws -> String {
-            try await fitted(instructions: OnDeviceModel.stepInstructions, ledger: ledger, keywords: keywords, replyTokens: Budget.stepReplyTokens + 250, shrink: shrink) { recap, findings in
+            try await fitted(instructions: OnDeviceModel.stepInstructions, ledger: ledger, keywords: keywords, replyTokens: Budget.stepReplyTokens + 250, shrink: shrink, questionsOnly: true) { recap, findings in
                 """
                 \(listing)\(recap)Question: \(question)
 
@@ -251,7 +278,7 @@ actor AgentSession {
     private func write(instructions: String, question: String, ledger: EvidenceLedger, keywords: [String], chat: Bool, cutShort: Bool) async throws -> String {
         let note = cutShort ? "\nThe search was stopped at the step limit, so say that the answer may be incomplete." : ""
         func prompt(shrink: Int) async throws -> String {
-            try await fitted(instructions: instructions, ledger: ledger, keywords: keywords, replyTokens: Budget.answerReplyTokens, shrink: shrink) { recap, findings in
+            try await fitted(instructions: instructions, ledger: ledger, keywords: keywords, replyTokens: Budget.answerReplyTokens, shrink: shrink, questionsOnly: !chat) { recap, findings in
                 if chat { return recap + "User: " + question }
                 return """
                 \(recap)Findings from the project's files:
@@ -361,6 +388,17 @@ actor AgentSession {
             if parts.count >= 2, let line = Int(parts[1]), search.paths.contains(String(parts[0])) { return (String(parts[0]), line) }
         }
         return nil
+    }
+
+    /// README first, then agent guides that hold more than a pointer to another file. At most two.
+    private func overviewDocs() -> [String] {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: workspace.root)) ?? []).sorted()
+        let readmes = names.filter { $0.lowercased().hasPrefix("readme") }
+        let guides = ["AGENTS.md", "CLAUDE.md"].filter { name in
+            guard names.contains(name), let size = try? FileManager.default.attributesOfItem(atPath: workspace.root + "/" + name)[.size] as? Int else { return false }
+            return size > 200
+        }
+        return Array((readmes + guides).prefix(2))
     }
 
     private func topLevel() -> String {

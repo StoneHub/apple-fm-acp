@@ -119,7 +119,7 @@ public enum FileTools {
     }
 
     /// A crude stem so "refreshes" finds "refresh" and "posted" finds "POST". Matching is by substring.
-    static func stem(_ word: String) -> String {
+    public static func stem(_ word: String) -> String {
         let lowered = word.lowercased()
         if lowered.hasSuffix("ss") { return lowered }
         for suffix in ["ing", "ed", "es", "s"] where lowered.hasSuffix(suffix) && lowered.count - suffix.count >= 4 {
@@ -180,6 +180,14 @@ public enum FileTools {
             result += "\n(\(found.count - shown.count) more matches not shown)"
         }
         return SearchResult(text: result, hits: shown, mode: mode)
+    }
+
+    /// True when one line of the workspace holds two or more of the message's search words. Used to overrule a
+    /// "conversation" guess for questions the project's files plainly speak to ("where do credentials live?").
+    public static func mentionsTogether(_ workspace: Workspace, message: String) -> Bool {
+        guard keywords(message).count >= 2,
+              let result = try? search(workspace, query: message, path: ".", maxCharacters: 2_000, wordsOnly: true, maxHits: 1) else { return false }
+        return !result.hits.isEmpty
     }
 
     /// The part of a long line around the match, so two similar hits can be told apart.

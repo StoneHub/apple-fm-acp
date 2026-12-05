@@ -341,3 +341,22 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     let typed = "[T3 Code: notes] my own brackets"
     #expect(PromptReader.read([["type": "text", "text": .string(typed)]], cap: 3_840).message == typed)
 }
+
+@Test func overviewQuestionsAreRecognized() {
+    #expect(AboutAgent.asksForOverview("hey, what is this project about?"))
+    #expect(AboutAgent.asksForOverview("give me an overview"))
+    #expect(AboutAgent.asksForOverview("what does this repo do"))
+    #expect(!AboutAgent.asksForOverview("where is Widget defined in this project?"))
+    #expect(!AboutAgent.asksForOverview("what's my horse's name?"))
+}
+
+@Test func projectLinesWithTwoQuestionWordsAreFound() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-mention-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try "- Tokens and credentials stay in the macOS Keychain.\n".write(to: dir.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+    let workspace = try Workspace(root: dir.path)
+    #expect(FileTools.mentionsTogether(workspace, message: "where do tokens and credentials have to live?"))
+    #expect(!FileTools.mentionsTogether(workspace, message: "what's my horse's name?"))
+    #expect(!FileTools.mentionsTogether(workspace, message: "tokens?"))
+}
