@@ -58,19 +58,46 @@ public enum SecretFiles {
     }
 }
 
-/// The session's working directory and the only place the tools may read. Every path is resolved through
-/// `realpath`, so `..` and symlinks that lead outside the root are rejected.
+/// The session's working directory, plus any extra folders the client attached, and the only places the tools
+/// may read. Every path is resolved through `realpath`, so `..` and symlinks that lead outside are rejected.
 public struct Workspace: Sendable, Equatable {
     public let root: String
+    /// Extra roots from the client (T3 Code's tracked folders). The model sees each as a top-level folder `name/`.
+    public let extras: [Extra]
 
-    public init(root: String) throws {
-        guard root.hasPrefix("/"), let real = Self.realPath(root) else { throw WorkspaceError.rootNotFound(root) }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: real, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw WorkspaceError.rootNotFound(root)
-        }
-        self.root = real
+    public struct Extra: Sendable, Equatable {
+        public let name: String
+        public let root: String
     }
+
+    public init(root: String, additional: [String] = []) throws {
+        guard let real = Self.directory(root) else { throw WorkspaceError.rootNotFound(root) }
+        self.root = real
+        var extras: [Extra] = []
+        var taken = Set(((try? FileManager.default.contentsOfDirectory(atPath: real)) ?? []).map { $0.lowercased() })
+        for path in additional.prefix(32) {
+            // Missing folders and ones already inside the workspace are skipped, not errors.
+            guard let extra = Self.directory(path), extra != real, !extra.hasPrefix(real + "/"),
+                  !extras.contains(where: { $0.root == extra }) else { continue }
+            let base = URL(fileURLWithPath: extra).lastPathComponent
+            var name = base
+            var n = 2
+            while taken.contains(name.lowercased()) { name = "\(base)-\(n)"; n += 1 }
+            taken.insert(name.lowercased())
+            extras.append(Extra(name: name, root: extra))
+        }
+        self.extras = extras
+    }
+
+    static func directory(_ path: String) -> String? {
+        guard path.hasPrefix("/"), let real = realPath(path) else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: real, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+        return real
+    }
+
+    /// Every root the tools may search: the working directory first, then the extras.
+    public var roots: [String] { [root] + extras.map(\.root) }
 
     static func realPath(_ path: String) -> String? {
         guard let pointer = realpath(path, nil) else { return nil }
@@ -86,7 +113,7 @@ public struct Workspace: Sendable, Equatable {
         // Models wrap paths in quotes or backticks often enough to be worth forgiving.
         trimmed = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "`'\""))
         if trimmed.isEmpty || trimmed == "." || trimmed == "./" { return root }
-        let joined = trimmed.hasPrefix("/") ? trimmed : root + "/" + trimmed
+        let joined = trimmed.hasPrefix("/") ? trimmed : mapped(trimmed)
         // Check the textual form first so a missing path outside the root is reported as outside, not as missing.
         let lexical = URL(fileURLWithPath: joined).standardizedFileURL.path
         guard contains(lexical) || Self.realPath(joined).map(contains) == true else {
@@ -101,14 +128,27 @@ public struct Workspace: Sendable, Equatable {
         return real
     }
 
-    public func contains(_ absolutePath: String) -> Bool {
-        absolutePath == root || absolutePath.hasPrefix(root + "/")
+    /// A relative path, with a leading extra-folder name mapped to that folder.
+    public func mapped(_ relativePath: String) -> String {
+        let first = relativePath.split(separator: "/", maxSplits: 1).first.map(String.init) ?? relativePath
+        if let extra = extras.first(where: { $0.name == first }) {
+            return extra.root + relativePath.dropFirst(first.count)
+        }
+        return root + "/" + relativePath
     }
 
-    /// The path as shown to the model: relative to the root, "." for the root itself.
+    public func contains(_ absolutePath: String) -> Bool {
+        roots.contains { absolutePath == $0 || absolutePath.hasPrefix($0 + "/") }
+    }
+
+    /// The path as shown to the model: relative to the root, "." for the root itself, `name/...` in an extra.
     public func relative(_ absolutePath: String) -> String {
         if absolutePath == root { return "." }
         if absolutePath.hasPrefix(root + "/") { return String(absolutePath.dropFirst(root.count + 1)) }
+        for extra in extras {
+            if absolutePath == extra.root { return extra.name }
+            if absolutePath.hasPrefix(extra.root + "/") { return extra.name + "/" + absolutePath.dropFirst(extra.root.count + 1) }
+        }
         return absolutePath
     }
 }

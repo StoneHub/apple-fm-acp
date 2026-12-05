@@ -30,7 +30,8 @@ public enum FileTools {
             lines.append(entryIsDirectory.boolValue ? name + "/" : name)
         }
         if names.count > maxListEntries { lines.append("... \(names.count - maxListEntries) more entries not shown") }
-        if names.isEmpty { lines.append("(empty directory)") }
+        if directory == workspace.root { lines += workspace.extras.map { $0.name + "/ (attached folder)" } }
+        if lines.isEmpty { lines.append("(empty directory)") }
         return ("Contents of \(workspace.relative(directory)):\n" + lines.joined(separator: "\n"), directory)
     }
 
@@ -205,11 +206,12 @@ public enum FileTools {
         FileManager.default.fileExists(atPath: start, isDirectory: &isDirectory)
         guard isDirectory.boolValue else { return ([start], false) }
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
-        guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: start), includingPropertiesForKeys: keys) else {
-            return ([], false)
-        }
+        // A search from the top covers the attached folders too.
+        let starts = start == workspace.root ? workspace.roots : [start]
         // Collect then sort so results do not depend on directory order.
         var files: [String] = []
+        for start in starts {
+        guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: start), includingPropertiesForKeys: keys) else { continue }
         for case let url as URL in walker {
             let values = try? url.resourceValues(forKeys: Set(keys))
             // Symlinks are never followed: one could point outside the working directory.
@@ -220,6 +222,7 @@ public enum FileTools {
             }
             if values?.isRegularFile == true, !SecretFiles.isSecret(workspace.relative(url.path)) { files.append(url.path) }
             if files.count >= maxFilesScanned { break }
+        }
         }
         return (files.sorted(), files.count >= maxFilesScanned)
     }

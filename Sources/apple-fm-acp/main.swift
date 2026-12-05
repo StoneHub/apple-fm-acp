@@ -62,7 +62,8 @@ sessionStore.prune()
 func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentSession {
     guard let cwd = params["cwd"]?.stringValue else { throw AgentError("cwd is required", code: JSONRPC.invalidParams) }
     let workspace: Workspace
-    do { workspace = try Workspace(root: cwd) } catch {
+    let additional = params["additionalDirectories"]?.arrayValue?.compactMap(\.stringValue) ?? []
+    do { workspace = try Workspace(root: cwd, additional: additional) } catch {
         throw AgentError("Working directory not found: \(cwd)", code: JSONRPC.invalidParams)
     }
     let session = AgentSession(
@@ -70,6 +71,7 @@ func openSession(id: String, params: JSONValue, restored: Bool) throws -> AgentS
         client: sessions.clientName, bridge: bridge, clientReadsFiles: sessions.clientReadsFiles, store: sessionStore
     )
     sessions.set(id, session)
+    if !workspace.extras.isEmpty { log("session \(id) attached folders: \(workspace.extras.map(\.name).joined(separator: ", "))") }
     return session
 }
 
@@ -88,7 +90,7 @@ func handleRequest(id: JSONValue, method: String, params: JSONValue) async {
                 "agentInfo": ["name": "apple-fm-acp", "title": "Apple Intelligence (on-device)", "version": .string(agentVersion)],
                 "agentCapabilities": [
                     "loadSession": true,
-                    "sessionCapabilities": ["resume": [:]],
+                    "sessionCapabilities": ["resume": [:], "additionalDirectories": [:]],
                     "promptCapabilities": ["image": false, "audio": false, "embeddedContext": false],
                     "mcpCapabilities": ["http": false, "sse": false]
                 ],

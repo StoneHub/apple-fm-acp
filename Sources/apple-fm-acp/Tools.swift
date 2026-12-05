@@ -85,7 +85,7 @@ struct SearchTool: AgentTool {
         let result = try FileTools.search(context.workspace, query: input.query, path: input.path, maxCharacters: cap)
         let evidence = Evidence(kind: .search, call: call(input), text: result.text, found: !result.hits.isEmpty, paths: Set(result.hits.map(\.path)))
         let top = result.hits.first
-        return ToolOutcome(evidence: evidence, path: top.map { context.workspace.root + "/" + $0.path }, line: top?.line)
+        return ToolOutcome(evidence: evidence, path: top.map { context.workspace.mapped($0.path) }, line: top?.line)
     }
 }
 
@@ -103,7 +103,7 @@ struct QuestionSearchTool: AgentTool {
         let result = try FileTools.search(context.workspace, query: input.query, path: input.path, maxCharacters: cap, wordsOnly: true, maxHits: 12)
         let evidence = Evidence(kind: .search, call: call(input), text: result.text, found: !result.hits.isEmpty, paths: Set(result.hits.map(\.path)))
         let top = result.hits.first
-        return ToolOutcome(evidence: evidence, path: top.map { context.workspace.root + "/" + $0.path }, line: top?.line)
+        return ToolOutcome(evidence: evidence, path: top.map { context.workspace.mapped($0.path) }, line: top?.line)
     }
 }
 

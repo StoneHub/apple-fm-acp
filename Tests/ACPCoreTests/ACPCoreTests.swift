@@ -360,3 +360,20 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     #expect(!FileTools.mentionsTogether(workspace, message: "what's my horse's name?"))
     #expect(!FileTools.mentionsTogether(workspace, message: "tokens?"))
 }
+
+@Test func attachedFoldersAreSearchableUnderTheirOwnName() throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("fm-extra-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    for dir in ["/main", "/repos/acp/Sources", "/outside"] { try FileManager.default.createDirectory(atPath: base + dir, withIntermediateDirectories: true) }
+    try "notes only\n".write(toFile: base + "/main/README.md", atomically: true, encoding: .utf8)
+    try "struct SessionStore {}\n".write(toFile: base + "/repos/acp/Sources/Store.swift", atomically: true, encoding: .utf8)
+    try "API_KEY=x\n".write(toFile: base + "/repos/acp/.env", atomically: true, encoding: .utf8)
+    let workspace = try Workspace(root: base + "/main", additional: [base + "/repos/acp", base + "/missing"])
+    #expect(workspace.extras.map(\.name) == ["acp"])
+    let found = try FileTools.search(workspace, query: "SessionStore", path: ".", maxCharacters: 2_000)
+    #expect(found.hits.first?.path == "acp/Sources/Store.swift")
+    #expect(try FileTools.load(workspace, path: "acp/Sources/Store.swift").lines.first == "struct SessionStore {}")
+    #expect(try FileTools.listDir(workspace, path: ".").text.contains("acp/ (attached folder)"))
+    #expect(throws: WorkspaceError.self) { try workspace.resolve("acp/.env") }
+    #expect(throws: WorkspaceError.self) { try workspace.resolve("acp/../../outside") }
+}

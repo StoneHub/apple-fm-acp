@@ -149,11 +149,11 @@ Checked against the ACP client bundled in T3 Code (Beta) 0.1.9.
 - Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout. The agent exits when stdin closes.
 - `initialize`: T3 sends `protocolVersion: 2` together with the v1 fields and treats a reply without an `info`
   key as ACP v1. This agent answers `protocolVersion: 1` with `agentInfo`, `agentCapabilities`
-  (`loadSession: true`, `sessionCapabilities.resume`, no image/audio/embedded context, no MCP transports) and `authMethods: []`.
+  (`loadSession: true`, `sessionCapabilities.resume` and `.additionalDirectories`, no image/audio/embedded context, no MCP transports) and `authMethods: []`.
 - T3 advertises `fs.readTextFile: false`, `fs.writeTextFile: false` and `terminal: false` to local ACP agents, so
   the agent reads files itself. When a client advertises `fs.readTextFile: true` (such as Xcode), `read_file`
   reads through `fs/read_text_file` after `Workspace` confinement and secret-file refusal pass, falling back to disk on error.
-- `session/new`, `session/load` and `session/resume` take `cwd`; `mcpServers` is ignored.
+- `session/new`, `session/load` and `session/resume` take `cwd` and `additionalDirectories` (searchable as top-level `name/` folders, same confinement); `mcpServers` is ignored.
 - `session/prompt` streams `session/update` notifications: `tool_call` (`in_progress`, kind `search` or `read`,
   `rawInput`), `tool_call_update` (progress titles, then `completed` or `failed` with text content and
   `locations`), and `agent_message_chunk`. The response carries `stopReason`: `end_turn`, or `cancelled` after
