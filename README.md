@@ -72,9 +72,22 @@ the file, so the digest holds only text that is really there.
 
 ## Requirements
 
-macOS 27 on Apple silicon with Apple Intelligence turned on, and Xcode 27 to build. No package dependencies.
+macOS 27 on Apple silicon with Apple Intelligence turned on. Xcode 27 only if you build it yourself. No package
+dependencies.
 
-## Build, test, install
+## Install
+
+```sh
+sh -c "$(curl -fsSL https://github.com/StoneHub/apple-fm-acp/releases/latest/download/install.sh)"
+```
+
+The same command updates. It downloads the binary from the latest GitHub release, checks its SHA-256 against the
+release's `SHA256SUMS` (a check for a damaged download, not proof of origin) and puts it at
+`~/.local/bin/apple-fm-acp`. The binary is ad-hoc signed, not Developer ID signed or notarized. To remove it,
+delete that file and, for saved conversation turns, `~/Library/Application Support/apple-fm-acp`. Then add it to
+[Xcode](#xcode-coding-assistant-setup) or [T3 Code](#t3-code-setup).
+
+## Build, test, install from source
 
 ```sh
 swift build -c release
@@ -86,6 +99,8 @@ scripts/mac-check.sh                    # all four above in one command
 mkdir -p ~/.local/bin
 cp .build/release/apple-fm-acp ~/.local/bin/apple-fm-acp
 ```
+
+`scripts/release.sh` builds the release archive, `install.sh` and `SHA256SUMS` into `release/`. It publishes nothing.
 
 Other handy commands:
 
