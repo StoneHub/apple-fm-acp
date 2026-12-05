@@ -334,3 +334,10 @@ private func text(_ s: String) -> JSONValue { .object(["type": "text", "text": .
     #expect(store.load(sessionId: "old", cwd: "/p").isEmpty)
     #expect(!store.load(sessionId: "new", cwd: "/p").isEmpty)
 }
+
+@Test func t3SenderNoteIsNotPartOfTheMessage() {
+    let sent = "[T3 Code: the agent in T3 thread \"abc\" sent this message, not the user.]\n\nMy horse is named Juniper."
+    #expect(PromptReader.read([["type": "text", "text": .string(sent)]], cap: 3_840).message == "My horse is named Juniper.")
+    let typed = "[T3 Code: notes] my own brackets"
+    #expect(PromptReader.read([["type": "text", "text": .string(typed)]], cap: 3_840).message == typed)
+}

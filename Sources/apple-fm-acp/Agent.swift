@@ -186,7 +186,15 @@ actor AgentSession {
 
     private func recap(_ turns: [(user: String, assistant: String)]) -> String {
         guard !turns.isEmpty else { return "" }
-        return "Earlier in this conversation:\n" + turns.map { "User: \($0.user)\nYou: \($0.assistant)" }.joined(separator: "\n") + "\n\n"
+        // "Assistant", not "You": with "You:" the model read the user's "my horse" lines as its own.
+        return "Earlier in this conversation:\n" + turns.map { "User: \($0.user)\nAssistant: \(Self.gist($0.assistant))" }.joined(separator: "\n") + "\n\n"
+    }
+
+    /// The first sentence of an earlier reply. Given whole replies, the small model stitched them into each new one.
+    static func gist(_ reply: String) -> String {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let end = text.range(of: #"[.!?](\s|$)"#, options: .regularExpression), end.upperBound < text.endIndex else { return text }
+        return String(text[..<end.upperBound]).trimmingCharacters(in: .whitespaces)
     }
 
     /// Fit the complete input, not just the files. Preserve the current question and drop

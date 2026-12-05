@@ -34,7 +34,7 @@ public enum PromptReader {
                 kinds.append("text \(text.count)")
                 if blocks.count > 1, text.hasPrefix("<runtime_info>In case you're asked: you are running in T3 Code through "),
                    text.contains("</runtime_info>") { continue }
-                if !text.isEmpty { pieces.append(t3UserRequest(in: text)) }
+                if !text.isEmpty { pieces.append(withoutT3SenderNote(t3UserRequest(in: text))) }
             case "resource_link", "resource":
                 let uri = block["uri"]?.stringValue ?? block["resource"]?["uri"]?.stringValue ?? "attachment"
                 let path = displayPath(uri)
@@ -69,6 +69,15 @@ public enum PromptReader {
         guard text.hasPrefix("<t3_code_instructions>"), text.hasSuffix(end),
               let boundary = text.range(of: separator) else { return text }
         return String(text[boundary.upperBound...].dropLast(end.count))
+    }
+
+    /// T3 marks a message another agent thread sent with "[T3 Code: … not the user.]". The small model took that to
+    /// mean the facts in it belonged to someone else, and the note was saved into the conversation memory.
+    static func withoutT3SenderNote(_ text: String) -> String {
+        guard text.hasPrefix("[T3 Code: "), let close = text.range(of: "]\n") else { return text }
+        let note = text[..<close.lowerBound]
+        guard note.hasSuffix("not the user."), !note.contains("\n") else { return text }
+        return text[close.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func displayPath(_ uri: String) -> String {
