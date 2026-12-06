@@ -25,6 +25,8 @@ struct ToolContext: Sendable {
     let question: String
     let model: OnDeviceModel
     let counter: any TokenCounter
+    /// Relative paths already read earlier in this turn.
+    let readPaths: Set<String>
     /// Optional client-provided file read (`fs/read_text_file`) for unsaved editor buffers. Always called after
     /// `Workspace.resolve` has checked path confinement and secret-file refusal.
     let readClientFile: (@Sendable (String) async -> String?)?
@@ -36,6 +38,7 @@ struct ToolContext: Sendable {
         question: String,
         model: OnDeviceModel,
         counter: any TokenCounter,
+        readPaths: Set<String> = [],
         readClientFile: (@Sendable (String) async -> String?)? = nil,
         progress: @Sendable @escaping (String) -> Void
     ) {
@@ -43,6 +46,7 @@ struct ToolContext: Sendable {
         self.question = question
         self.model = model
         self.counter = counter
+        self.readPaths = readPaths
         self.readClientFile = readClientFile
         self.progress = progress
     }
@@ -125,7 +129,7 @@ struct ReadBlockTool: AgentTool {
     func title(_ input: ToolInput) -> String { "Read \(shownPath(input.path)):\(input.line)-\(last)" }
 
     func run(_ input: ToolInput, _ context: ToolContext) async throws -> ToolOutcome {
-        let loaded = try FileTools.load(context.workspace, path: input.path)
+        let loaded = try await ReadFileTool.loadFile(input.path, context: context)
         let block = FileTools.block(loaded, first: input.line, last: last, maxCharacters: Budget.characters(forTokens: Budget.toolResultTokens))
         let evidence = Evidence(kind: .read, call: call(input), text: block.text, found: !loaded.lines.isEmpty, paths: [loaded.shown], readPath: loaded.shown, pinned: true)
         return ToolOutcome(evidence: evidence, path: loaded.file, line: input.line)
@@ -164,7 +168,7 @@ struct ReadFileTool: AgentTool {
     func title(_ input: ToolInput) -> String { "Read \(shownPath(input.path))" + (input.line > 1 ? ":\(input.line)" : "") }
 
     func run(_ input: ToolInput, _ context: ToolContext) async throws -> ToolOutcome {
-        let loaded = try await loadFile(input.path, context: context)
+        let loaded = try await Self.loadFile(input.path, context: context)
         let cap = Budget.characters(forTokens: Budget.toolResultTokens)
         func outcome(_ text: String, found: Bool, line: Int?) -> ToolOutcome {
             let evidence = Evidence(kind: .read, call: call(input), text: text, found: found, paths: [loaded.shown], readPath: loaded.shown)
@@ -179,11 +183,19 @@ struct ReadFileTool: AgentTool {
         let whole = FileTools.window(loaded, from: 1, maxCharacters: .max)
         if whole.text.count <= cap { return outcome(whole.text, found: true, line: 1) }
         if await context.counter.count(whole.text) <= Budget.toolResultTokens { return outcome(whole.text, found: true, line: 1) }
+        let fileName = (loaded.shown as NSString).lastPathComponent
+        if context.readPaths.contains(loaded.shown), !context.question.localizedCaseInsensitiveContains(fileName) {
+            return outcome(
+                "\(loaded.shown) has \(loaded.lines.count) lines and sections of it were already read above. Use search with this file as the path, or read_file with a line number, or answer.",
+                found: false,
+                line: nil
+            )
+        }
         let digest = try await Extractor.digest(of: loaded, context: context, maxCharacters: cap)
         return outcome(digest.text, found: digest.found, line: digest.firstLine)
     }
 
-    private func loadFile(_ path: String, context: ToolContext) async throws -> FileTools.LoadedFile {
+    static func loadFile(_ path: String, context: ToolContext) async throws -> FileTools.LoadedFile {
         // Always enforce realpath confinement and secret-file refusal before consulting the client or disk.
         let resolved = try context.workspace.resolve(path)
         let shown = context.workspace.relative(resolved)

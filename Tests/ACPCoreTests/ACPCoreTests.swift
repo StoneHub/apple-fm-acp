@@ -565,3 +565,79 @@ private func makeCodeProject() throws -> (workspace: Workspace, base: String) {
     let result = try FileTools.search(both, query: "cache is flushed", path: ".", maxCharacters: 2_000)
     #expect(result.hits.map(\.path) == ["NOTES.md", "a-attached/OTHER.md"])
 }
+
+@Test func capabilitySelfQuestionsStillGetAPlainReply() throws {
+    let (workspace, base) = try makeCodeProject()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    #expect(AboutAgent.asksAboutCapabilities("What model are you and can you edit files?"))
+    #expect(AboutAgent.asksAboutCapabilities("Can you run commands?"))
+    #expect(!AboutAgent.wantsPlainReply("Can you find the files in this project?"))
+    #expect(!AboutAgent.wantsPlainReply("Where is Model defined?"))
+    #expect(!AboutAgent.wantsPlainReply("Do you know which file sets the model name?"))
+    #expect(!AboutAgent.wantsPlainReply("How do you write the findings into the prompt?"))
+    #expect(!AboutAgent.wantsPlainReply("Can you run me through the code in isConversation?"))
+    #expect(!AboutAgent.asksAboutCapabilities("Can you run me through the code in isConversation?"))
+    #expect(!AboutAgent.asksAboutCapabilities("Can you run me through the shell script?"))
+    #expect(!AboutAgent.asksAboutCapabilities("Can you write up the code path for routing?"))
+    // Even if a capability phrase appears alongside a real code identifier, namesIdentifier routes it to project first.
+    #expect(FileTools.namesIdentifier(workspace, message: "Can you edit files in isConversation?"))
+}
+
+@Test func pythonConstantsAndTypeScriptMembersAreDeclared() {
+    #expect(FileTools.declaredName("DEFAULT_JEV_BUDGET_USD = 5.00")?.name == "DEFAULT_JEV_BUDGET_USD")
+    #expect(FileTools.declaredName("DEFAULT_TIMEOUT_SECONDS: float = 120.0")?.name == "DEFAULT_TIMEOUT_SECONDS")
+    #expect(FileTools.declaredName("    public async fetch(id: string): Promise<void> {", inClass: true)?.name == "fetch")
+    #expect(FileTools.declaredName("    readonly maxRetries = 3", inClass: true)?.name == "maxRetries")
+    #expect(FileTools.declaredName("    if (ready) {", inClass: true) == nil)
+    #expect(FileTools.declaredName("  useEffect(() => {") == nil)
+    #expect(FileTools.declaredName("  foo(bar, () => {", inClass: true) == nil)
+    #expect(FileTools.declaredName("  public required init(x: Int) {", inClass: true) == nil)
+    #expect(FileTools.declaredName("  private int count = 0", inClass: true) == nil)
+    #expect(FileTools.declaredName("    LOCAL_CONST = 1") == nil)
+    #expect(FileTools.declaredName("DEFAULT_LIMIT == 40") == nil)
+}
+
+@Test func truncatedBlockIncludesNestedDeclarationOutline() throws {
+    let base = NSTemporaryDirectory() + "apple-fm-acp-outline-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
+    let filler = (1...60).map { "    # filler comment line \($0) describing tool behavior in detail" }.joined(separator: "\n")
+    let content = """
+    def build_server():
+        @server.tool()
+        async def status():
+            pass
+    \(filler)
+        @server.tool()
+        async def open_item():
+            pass
+    """
+    try content.write(toFile: base + "/server.py", atomically: true, encoding: .utf8)
+    let workspace = try Workspace(root: base)
+    let loaded = try FileTools.load(workspace, path: "server.py")
+    let block = FileTools.block(loaded, first: 1, last: loaded.lines.count, maxCharacters: 1_200)
+    #expect(block.last < loaded.lines.count)
+    #expect(block.text.contains("Also in lines"))
+    #expect(block.text.contains("async def open_item():"))
+}
+
+@Test func referencedConstantsResolveAcrossFiles() throws {
+    let base = NSTemporaryDirectory() + "apple-fm-acp-refs-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
+    try "DEFAULT_BRIEF_LIMIT = 40\nDEFAULT_OPEN_CHARS = 20_000\n".write(toFile: base + "/engine.py", atomically: true, encoding: .utf8)
+    try "public enum Budget {\n    public static let maxChunks = 12\n}\n".write(toFile: base + "/Budget.swift", atomically: true, encoding: .utf8)
+    let workspace = try Workspace(root: base)
+    let snippet = "120: limit: int = DEFAULT_BRIEF_LIMIT\n214: maxChunks: Budget.maxChunks"
+    let refs = FileTools.referencedConstants(workspace, in: snippet)
+    #expect(refs.contains { $0.contains("engine.py:1: DEFAULT_BRIEF_LIMIT = 40") })
+    #expect(refs.contains { $0.contains("Budget.swift:2: public static let maxChunks = 12") })
+}
+
+@Test func ledgerCanStripSearchLabelsForAnswers() {
+    var ledger = EvidenceLedger()
+    ledger.add(Evidence(kind: .search, call: "search", text: "A.swift:1: struct A {}  [definition]\nT.swift:2: test  [test]", found: true))
+    #expect(ledger.render(budgetCharacters: 1_000, keywords: []).contains("[definition]"))
+    let stripped = ledger.render(budgetCharacters: 1_000, keywords: [], stripLabels: true)
+    #expect(!stripped.contains("[definition]") && !stripped.contains("[test]"))
+}
