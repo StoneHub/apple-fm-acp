@@ -281,7 +281,7 @@ public enum FileTools {
         line.range(of: #""[^"]{6,}\?[")]"#, options: .regularExpression) != nil
     }
 
-    static func isTestPath(_ path: String) -> Bool {
+    public static func isTestPath(_ path: String) -> Bool {
         let lowered = path.lowercased()
         return lowered.contains("test") || lowered.contains("spec") || lowered.contains("fixture") || lowered.contains("mock")
     }
@@ -360,11 +360,12 @@ public enum FileTools {
 
     static let codeExtensions: Set<String> = [
         "swift", "py", "ts", "tsx", "js", "jsx", "mjs", "kt", "java", "rs", "go", "c", "h", "m", "mm", "cc", "cpp", "hpp",
-        "cs", "rb", "php", "scala", "sh"
+        "cs", "rb", "php", "scala", "sh", "zsh", "bash"
     ]
     static let declarationModifiers: Set<String> = [
         "public", "private", "fileprivate", "internal", "open", "static", "final", "override", "mutating", "nonisolated",
-        "indirect", "lazy", "weak", "async", "export", "default", "abstract", "pub", "protected", "readonly", "declare"
+        "indirect", "lazy", "weak", "unowned", "required", "convenience", "dynamic", "optional",
+        "async", "export", "default", "abstract", "pub", "protected", "readonly", "declare"
     ]
     /// Words that stand in for each other often enough in questions about code ("chat" for `isConversation`).
     static let synonymGroups: [[String]] = [
@@ -396,25 +397,76 @@ public enum FileTools {
         return parts.map { $0.lowercased() }
     }
 
+    static let controlKeywords: Set<String> = [
+        "if", "for", "while", "switch", "catch", "return", "new", "throw", "await", "super", "constructor", "init", "guard", "case"
+    ]
+
     /// The name and keyword a line declares, or nil. `let` and `var` count only on type members and top-level
-    /// lines (`maxValueIndent`), not locals inside a function body.
-    static func declaredName(_ line: String, maxValueIndent: Int = 4) -> (name: String, keyword: String)? {
+    /// lines (`maxValueIndent`), not locals inside a function body. Also recognizes Python top-level constants
+    /// (`MAX_LIMIT = 50`) and TypeScript/JS class members when `inClass` is true.
+    static func declaredName(_ line: String, maxValueIndent: Int = 4, inClass: Bool = false) -> (name: String, keyword: String)? {
         let trimmed = line.drop { $0 == " " || $0 == "\t" }
         guard let start = trimmed.first, start.isLetter || start == "@" else { return nil }
         let tokens = trimmed.prefix(200).split(separator: " ", maxSplits: 7, omittingEmptySubsequences: true)
+        var sawModifier = false
         for (index, token) in tokens.enumerated().prefix(6) {
             let word = String(token)
-            if word.hasPrefix("@") || declarationModifiers.contains(word) { continue }
+            if word.hasPrefix("@") || declarationModifiers.contains(word) { sawModifier = true; continue }
             // `class func`, `class var`.
-            if word == "class", index + 1 < tokens.count, ["func", "var", "let"].contains(String(tokens[index + 1])) { continue }
-            guard word == "case" || definitionKeywords.contains(word), index + 1 < tokens.count else { return nil }
-            let name = String(tokens[index + 1].prefix { $0.isLetter || $0.isNumber || $0 == "_" })
-            guard name.count >= 2, name.first?.isNumber == false else { return nil }
-            // A switch's `case .x:` or `case x:` is not a declaration.
-            if word == "case", trimmed.hasSuffix(":") { return nil }
-            if ["let", "var", "const"].contains(word), indent(line) > maxValueIndent { return nil }
-            return (name, word)
+            if word == "class", index + 1 < tokens.count, ["func", "var", "let"].contains(String(tokens[index + 1])) { sawModifier = true; continue }
+            if word == "case" || definitionKeywords.contains(word) {
+                guard index + 1 < tokens.count else { return nil }
+                let name = String(tokens[index + 1].prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+                guard name.count >= 2, name.first?.isNumber == false else { return nil }
+                // A switch's `case .x:` or `case x:` is not a declaration.
+                if word == "case", trimmed.hasSuffix(":") { return nil }
+                if ["let", "var", "const"].contains(word), indent(line) > maxValueIndent { return nil }
+                return (name, word)
+            }
+            // Top-level ALL_CAPS constant (Python `DEFAULT_LIMIT = 40` or `DEFAULT_LIMIT: int = 40`).
+            if index == 0, indent(line) == 0, let name = pythonConstantName(String(trimmed)) {
+                return (name, "const")
+            }
+            // TypeScript/JS class members only inside a class body (prevents false hits on `useEffect(() => {`, etc.).
+            if inClass, indent(line) <= maxValueIndent {
+                let tail = trimmed[token.startIndex...]
+                if let paren = tail.firstIndex(of: "("), paren < token.endIndex {
+                    let name = String(tail[..<paren])
+                    let afterOpen = tail[tail.index(after: paren)...]
+                    if let close = afterOpen.firstIndex(of: ")") {
+                        let inside = afterOpen[..<close]
+                        let afterClose = afterOpen[afterOpen.index(after: close)...].drop { $0 == " " || $0 == "\t" }
+                        let hasCallArgs = inside.contains("(") || inside.contains("=>") || inside.contains("\"") || inside.contains("'") || inside.contains("`")
+                        if name.count >= 2, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+                           name.first?.isNumber == false, !controlKeywords.contains(name),
+                           !hasCallArgs, !afterClose.hasPrefix("=>"),
+                           afterClose.hasPrefix("{") || afterClose.hasPrefix(":") {
+                            return (name, "function")
+                        }
+                    }
+                }
+                if sawModifier {
+                    let name = String(word.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+                    let afterName = tail.dropFirst(name.count).drop { $0 == " " || $0 == "\t" }
+                    if name.count >= 2, name.first?.isNumber == false, !controlKeywords.contains(name),
+                       (afterName.hasPrefix("=") && !afterName.hasPrefix("==")) || afterName.hasPrefix(":") || afterName.hasPrefix("?:") {
+                        return (name, "const")
+                    }
+                }
+            }
+            return nil
         }
+        return nil
+    }
+
+    static func pythonConstantName(_ trimmed: String) -> String? {
+        let name = String(trimmed.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+        guard name.count >= 3, name.first?.isUppercase == true,
+              name.allSatisfy({ $0.isUppercase || $0.isNumber || $0 == "_" }),
+              name.filter(\.isUppercase).count >= 2 else { return nil }
+        let rest = trimmed.dropFirst(name.count).drop { $0 == " " || $0 == "\t" }
+        if rest.hasPrefix("=") && !rest.hasPrefix("==") { return name }
+        if rest.hasPrefix(":"), let eq = rest.firstIndex(of: "="), !rest[eq...].hasPrefix("==") { return name }
         return nil
     }
 
@@ -484,7 +536,8 @@ public enum FileTools {
                 let closer = line.drop { $0 == " " || $0 == "\t" }.first.map { ")]}".contains($0) } ?? false
                 // A line at or left of an open declaration ends it, unless it is that declaration's own `}` or `) {`.
                 while let top = open.last, width < parsed[top].indent || (width == parsed[top].indent && !closer) { open.removeLast() }
-                guard let (name, keyword) = declaredName(line) else { continue }
+                let inClass = open.last.map { parsed[$0].keyword == "class" } ?? false
+                guard let (name, keyword) = declaredName(line, inClass: inClass) else { continue }
                 while let top = open.last, parsed[top].indent >= width { open.removeLast() }
                 let end = blockEnd(lines, from: index)
                 var docStart = index
@@ -548,7 +601,7 @@ public enum FileTools {
         return trimmed.hasPrefix("//") || trimmed.hasPrefix("#") || trimmed.hasPrefix("*") || trimmed.hasPrefix("/*")
     }
 
-    static let maxBlockLines = 80
+    static let maxBlockLines = 200
 
     /// Index of the last line of the declaration starting at `from`: everything indented deeper, its own closing
     /// line, and for a `"""` string everything up to the closing quotes. Works for braces and for indentation.
@@ -584,10 +637,13 @@ public enum FileTools {
     }
 
     /// Numbered lines `first...last` without blank lines, as many as fit in `maxCharacters`.
+    /// When a large block is cut short, appends a compact outline of nested declarations in the remaining lines
+    /// so functions/tools later in the block remain visible without spending another tool call.
     public static func block(_ loaded: LoadedFile, first: Int, last: Int, maxCharacters: Int) -> (text: String, first: Int, last: Int) {
         guard !loaded.lines.isEmpty else { return ("\(loaded.shown) is empty.", 0, 0) }
         let lower = min(max(first, 1), loaded.lines.count), upper = min(max(last, lower), loaded.lines.count)
-        var body: [String] = []
+        let fullCap = maxCharacters - 160
+        var body: [(number: Int, row: String)] = []
         var used = 0
         var shownLast = lower
         for number in lower...upper {
@@ -595,14 +651,108 @@ public enum FileTools {
             if line.allSatisfy(\.isWhitespace) { continue }
             if line.count > 400 { line = String(line.prefix(400)) + "..." }
             let row = "\(number): \(line)"
-            if used + row.count + 1 > maxCharacters - 160, !body.isEmpty { break }
-            body.append(row)
+            if used + row.count + 1 > fullCap, !body.isEmpty { break }
+            body.append((number, row))
             used += row.count + 1
             shownLast = number
         }
-        var result = "\(loaded.shown) lines \(lower)-\(shownLast) of \(loaded.lines.count):\n" + body.joined(separator: "\n")
-        if shownLast < upper { result += "\n(lines \(shownLast + 1)-\(upper) not shown)" }
+        // Only reserve outline space when non-blank lines were actually dropped: trim body first, then build
+        // the outline from the final `shownLast` so both ranges match and nothing trimmed is missed.
+        var tail = ""
+        let hasMoreCode = shownLast < upper && ((shownLast + 1)...upper).contains { !loaded.lines[$0 - 1].allSatisfy(\.isWhitespace) }
+        if hasMoreCode {
+            let trimmedCap = max(400, fullCap - 500)
+            while body.count > 1, used > trimmedCap {
+                used -= body.removeLast().row.count + 1
+            }
+            shownLast = body.last?.number ?? lower
+            var outline: [String] = []
+            var outlineUsed = 0
+            for number in (shownLast + 1)...upper {
+                let raw = loaded.lines[number - 1]
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                let isNested = declaredName(raw, maxValueIndent: 0) != nil || trimmed.hasPrefix("@")
+                guard isNested else { continue }
+                let row = "\(number): \(String(trimmed.prefix(120)))"
+                if outlineUsed + row.count + 1 > 460 || outline.count >= 12 { break }
+                outline.append(row)
+                outlineUsed += row.count + 1
+            }
+            tail = "\n(lines \(shownLast + 1)-\(upper) not shown)"
+            if !outline.isEmpty {
+                tail += "\nAlso in lines \(shownLast + 1)-\(upper):\n" + outline.joined(separator: "\n")
+            }
+        }
+        let result = "\(loaded.shown) lines \(lower)-\(shownLast) of \(loaded.lines.count):\n" + body.map(\.row).joined(separator: "\n") + tail
         return (result, lower, shownLast)
+    }
+
+    /// Resolve definitions of constants referenced in `text` (such as `DEFAULT_BRIEF_LIMIT` or `Budget.maxChunks`)
+    /// so two-hop questions get the underlying value without extra tool rounds.
+    public static func referencedConstants(_ workspace: Workspace, in text: String, maxResults: Int = 6) -> [String] {
+        var candidates: [(owner: String?, name: String)] = []
+        var seen = Set<String>()
+        func add(owner: String?, name: String) {
+            // Skip method calls like `FileTools.isTestPath(` so we only look up constant references.
+            guard !text.contains("\(name)(") else { return }
+            let key = (owner ?? "") + "." + name
+            guard seen.insert(key).inserted else { return }
+            candidates.append((owner, name))
+        }
+        for raw in text.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }) {
+            let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if token.contains(".") {
+                let parts = token.split(separator: ".")
+                guard parts.count == 2 else { continue }
+                let owner = String(parts[0]), member = String(parts[1])
+                guard owner.count >= 2, owner.first?.isUppercase == true, owner.contains(where: \.isLowercase),
+                      member.count >= 3, member.first?.isLowercase == true,
+                      member.contains(where: \.isUppercase) || member.contains("_") else { continue }
+                add(owner: owner, name: member)
+            } else if token.count >= 4, token.contains("_"),
+                      token.first?.isUppercase == true,
+                      token.allSatisfy({ $0.isUppercase || $0.isNumber || $0 == "_" }) {
+                add(owner: nil, name: token)
+            }
+        }
+        guard !candidates.isEmpty else { return [] }
+        // Skip unqualified constants already defined inside `text` itself; keep owner-qualified ones (e.g. `let x = Budget.maxChunks`).
+        let locallyDefined = Set(text.components(separatedBy: "\n").compactMap { line -> String? in
+            let stripped = line.replacingOccurrences(of: #"^\d+:\s*"#, with: "", options: .regularExpression)
+            return declaredName(stripped)?.name
+        })
+        let wanted = Array(candidates.filter { $0.owner != nil || !locallyDefined.contains($0.name) }.prefix(8))
+        guard !wanted.isEmpty else { return [] }
+        func declaresOwner(_ owner: String, in content: String) -> Bool {
+            let escaped = NSRegularExpression.escapedPattern(for: owner)
+            let pattern = #"\b(?:enum|struct|class|actor|extension|interface|protocol|object)\s+\#(escaped)\b"#
+            return content.range(of: pattern, options: .regularExpression) != nil
+        }
+        let codeFiles = collectFiles(workspace, start: workspace.root).paths.filter {
+            codeExtensions.contains(URL(fileURLWithPath: $0).pathExtension.lowercased())
+        }
+        var resolved: [String] = []
+        var resolvedNames = Set<String>()
+        for file in codeFiles {
+            guard resolved.count < maxResults, resolvedNames.count < wanted.count, let content = readText(file) else { continue }
+            let shown = workspace.relative(file)
+            if isTestPath(shown) { continue }
+            guard wanted.contains(where: { candidate in
+                guard !resolvedNames.contains(candidate.name), content.contains(candidate.name) else { return false }
+                return candidate.owner.map { declaresOwner($0, in: content) } ?? true
+            }) else { continue }
+            for (index, line) in content.components(separatedBy: "\n").enumerated() {
+                guard let decl = declaredName(line), ["let", "var", "const"].contains(decl.keyword) else { continue }
+                guard let match = wanted.first(where: { candidate in
+                    guard candidate.name == decl.name, !resolvedNames.contains(decl.name) else { return false }
+                    return candidate.owner.map { declaresOwner($0, in: content) } ?? true
+                }) else { continue }
+                resolvedNames.insert(match.name)
+                resolved.append("\(shown):\(index + 1): \(String(line.trimmingCharacters(in: .whitespaces).prefix(maxLineCharacters)))")
+                if resolved.count >= maxResults || resolvedNames.count >= wanted.count { break }
+            }
+        }
+        return resolved
     }
 
     /// True when a declaration in the code is named by one of the question's words and holds all the others.

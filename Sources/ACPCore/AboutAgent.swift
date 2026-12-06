@@ -10,6 +10,10 @@ public enum AboutAgent {
     /// Words that point at the project; any of them sends the message to the step loop.
     static let projectWords: Set<String> = ["file", "files", "function", "class", "struct", "defined", "where", "find", "code",
                                             "project", "repo", "app", "view", "test", "tests", "build", "swift", "error", "parser"]
+    static let capabilityPhrases = [
+        "can you edit files", "could you edit files", "can you edit code", "can you modify files",
+        "can you write files", "can you run commands", "could you run commands"
+    ]
 
     /// True when `message` should get a plain reply instead of a project search. Only short messages that name
     /// nothing in the project qualify; anything else goes to the step loop, which can still choose to chat.
@@ -20,6 +24,17 @@ public enum AboutAgent {
         guard words.count <= 8, words.isDisjoint(with: projectWords) else { return false }
         return words.isEmpty || !words.isDisjoint(with: greetingWords)
             || (!words.isDisjoint(with: youWords) && !words.isDisjoint(with: selfWords))
+    }
+
+    /// Short questions about what the agent itself can do ("What model are you and can you edit files?").
+    /// Checked after overview and code-identifier checks so questions naming a symbol still search the project.
+    public static func asksAboutCapabilities(_ message: String) -> Bool {
+        let text = message.lowercased()
+        if text.rangeOfCharacter(from: CharacterSet(charactersIn: "0123456789._/")) != nil { return false }
+        let words = text.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+        guard words.count <= 12 else { return false }
+        let normalized = words.joined(separator: " ")
+        return capabilityPhrases.contains(where: normalized.contains)
     }
 
     static let overviewPhrases = [

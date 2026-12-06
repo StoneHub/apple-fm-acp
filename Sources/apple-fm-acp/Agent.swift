@@ -116,7 +116,7 @@ actor AgentSession {
         let listing = initialChat ? "" : "Project folder top level: \(topLevel())\n\n"
         var steps = 0
         var nudged = false
-        var repeats = 0
+        var modelLooked = false
         var chat = initialChat
         var cutShort = false
 
@@ -129,6 +129,11 @@ actor AgentSession {
             for doc in docs {
                 try await run(ReadFileTool(), ToolInput(query: "", path: doc, line: 0), question: question, ledger: &ledger)
             }
+        }
+        if !chat, ledger.isEmpty {
+            // Look the whole question up before the model's first step. The model picks search words badly,
+            // and seeing the pinned code up front lets it answer in one step instead of searching blind.
+            try await firstLook(question: question, ledger: &ledger)
         }
 
         loop: while !chat {
@@ -144,7 +149,7 @@ actor AgentSession {
             steps += 1
             if OnDeviceModel.debug { log("step \(steps): \(step.action.rawValue) query=\(step.query.count)ch path=\(step.path) line=\(step.line)") }
             switch step.action {
-            case .chat where ledger.isEmpty:
+            case .chat where !modelLooked && !ledger.hasFindings:
                 chat = true
                 break loop
             case .answer, .chat:
@@ -156,24 +161,17 @@ actor AgentSession {
                 break loop
             case .search, .read_file, .list_dir:
                 guard let tool = tools[step.action.rawValue] else { break loop }
-                if ledger.isEmpty {
-                    // Before the model's first step, look the whole question up. The model picks search words
-                    // badly (often one generic name), and this costs no model call.
-                    try await firstLook(question: question, ledger: &ledger)
-                }
                 var input = ToolInput(query: step.query.trimmingCharacters(in: .whitespacesAndNewlines), path: step.path, line: step.line)
                 if step.action == .search, input.query.isEmpty { input.query = keywords.first ?? question }
                 if ledger.has(call: tool.call(input)) {
-                    // Stuck on a step it already took. Treat it like wanting to answer.
-                    repeats += 1
+                    // Stuck on a step it already took. Widen once if thin, otherwise answer immediately.
                     if !nudged, try await widen(question: question, ledger: &ledger) {
                         nudged = true
                         continue
                     }
-                    if repeats >= 2 { break loop }
-                    ledger.add(Evidence(kind: .note, call: "note", text: "You already did \(tool.call(input)). Take a different step, or answer.", found: false))
-                    continue
+                    break loop
                 }
+                modelLooked = true
                 try await run(tool, input, question: question, ledger: &ledger)
             }
         }
@@ -216,12 +214,12 @@ actor AgentSession {
 
     /// Fit the complete input, not just the files. Preserve the current question and drop
     /// old turns only after shrinking evidence; never send a prompt we already know is too large.
-    private func fitted(instructions: String, ledger: EvidenceLedger, keywords: [String], replyTokens: Int, shrink: Int = 1, questionsOnly: Bool = false, build: (String, String) -> String) async throws -> String {
+    private func fitted(instructions: String, ledger: EvidenceLedger, keywords: [String], replyTokens: Int, shrink: Int = 1, questionsOnly: Bool = false, stripLabels: Bool = false, build: (String, String) -> String) async throws -> String {
         let limit = model.contextSize() - replyTokens - Budget.marginTokens
         var characters = ledger.isEmpty ? 0 : Budget.characters(forTokens: Budget.evidenceTokens) / shrink
         var recent = shrink > 1 ? Array(history.suffix(history.count / 2)) : history
         while true {
-            let findings = ledger.render(budgetCharacters: characters, keywords: keywords)
+            let findings = ledger.render(budgetCharacters: characters, keywords: keywords, stripLabels: stripLabels)
             let prompt = build(recap(recent, questionsOnly: questionsOnly), findings)
             let used = await counter.count(instructions + "\n" + prompt)
             if OnDeviceModel.debug { log("prompt: \(used) tokens, findings budget \(characters) chars, limit \(limit)") }
@@ -246,6 +244,8 @@ actor AgentSession {
         if AboutAgent.asksForOverview(message) { return false }
         // A name from the code ("what does mentionsTogether do?") is a code question; the router called it chat.
         if FileTools.namesIdentifier(workspace, message: message) { return false }
+        // Questions about the agent's own capabilities ("can you edit files?") after overview and code names are ruled out.
+        if AboutAgent.asksAboutCapabilities(message) { return true }
         // Nothing to look up ("16 + 8", "why?"): the router sent sums to a file search once the chat had history.
         if FileTools.keywords(message).isEmpty { return true }
         let projectName = URL(fileURLWithPath: workspace.root).lastPathComponent
@@ -290,7 +290,7 @@ actor AgentSession {
     private func write(instructions: String, question: String, ledger: EvidenceLedger, keywords: [String], chat: Bool, cutShort: Bool) async throws -> String {
         let note = cutShort ? "\nThe search was stopped at the step limit, so say that the answer may be incomplete." : ""
         func prompt(shrink: Int) async throws -> String {
-            try await fitted(instructions: instructions, ledger: ledger, keywords: keywords, replyTokens: Budget.answerReplyTokens, shrink: shrink, questionsOnly: !chat) { recap, findings in
+            try await fitted(instructions: instructions, ledger: ledger, keywords: keywords, replyTokens: Budget.answerReplyTokens, shrink: shrink, questionsOnly: !chat, stripLabels: true) { recap, findings in
                 if chat { return recap + "User: " + question }
                 return """
                 \(recap)Findings from the project's files:
@@ -335,7 +335,7 @@ actor AgentSession {
         } else {
             readClientFile = nil
         }
-        let context = ToolContext(workspace: workspace, question: question, model: model, counter: counter, readClientFile: readClientFile) { title in
+        let context = ToolContext(workspace: workspace, question: question, model: model, counter: counter, readPaths: ledger.readPaths, readClientFile: readClientFile) { title in
             writer.sessionUpdate(sessionId: sessionId, ["sessionUpdate": "tool_call_update", "toolCallId": .string(callId), "title": .string(title)])
         }
         var outcome: ToolOutcome
@@ -368,12 +368,12 @@ actor AgentSession {
     }
 
     /// The harness's look before the model's first step: the question's words against declaration names and file
-    /// lines, then the best-matching declarations opened whole. The small model rarely opens the right function
-    /// itself, and a function fits the window where a fixed slice of its file cuts it in half.
+    /// lines, then the best-matching non-test declarations opened whole. The small model rarely opens the right
+    /// function itself, and a function fits the window where a fixed slice of its file cuts it in half.
     private func firstLook(question: String, ledger: inout EvidenceLedger) async throws {
         let declarations = FileTools.declarations(workspace, question: question)
         try await run(QuestionSearchTool(declarations: declarations), ToolInput(query: question, path: ".", line: 0), question: question, ledger: &ledger)
-        let named = declarations.filter(\.namesTerm)
+        let named = declarations.filter { $0.namesTerm && !FileTools.isTestPath($0.path) }
         guard let best = named.first else { return }
         var open = [best]
         if let next = named.dropFirst().first(where: { $0.score >= best.score * 0.6 && !($0.path == best.path && $0.first <= best.last && best.first <= $0.last) }) {
@@ -382,6 +382,13 @@ actor AgentSession {
         // Best last: the newest finding is the one kept whole and read last.
         for declaration in open.reversed() {
             try await run(ReadBlockTool(last: declaration.last), ToolInput(query: "", path: declaration.path, line: declaration.first), question: question, ledger: &ledger)
+        }
+        // Resolve constants referenced by the pinned blocks (e.g. Budget.maxChunks, DEFAULT_BRIEF_LIMIT).
+        let pinnedText = ledger.entries.filter(\.pinned).map(\.text).joined(separator: "\n")
+        let refs = FileTools.referencedConstants(workspace, in: pinnedText)
+        if !refs.isEmpty {
+            let paths = Set(refs.compactMap { $0.split(separator: ":", maxSplits: 1).first.map(String.init) })
+            ledger.add(Evidence(kind: .search, call: "referenced constants", text: "Referenced constant definitions:\n" + refs.joined(separator: "\n"), found: true, paths: paths, pinned: true))
         }
     }
 

@@ -59,7 +59,9 @@ public struct EvidenceLedger: Sendable {
 
     /// Numbered findings, oldest first and pinned ones last, within `budgetCharacters`. Pinned and newest results
     /// are kept whole; older ones are shortened, and the oldest are left out with a note once there is no room.
-    public func render(budgetCharacters: Int, keywords: [String]) -> String {
+    /// Set `stripLabels` when rendering for the final answer so internal search tags (`[definition]`, `[test]`)
+    /// do not leak into the reply.
+    public func render(budgetCharacters: Int, keywords: [String], stripLabels: Bool = false) -> String {
         guard !entries.isEmpty else { return "(nothing yet)" }
         var remaining = budgetCharacters
         var blocks: [(index: Int, text: String)] = []
@@ -68,12 +70,14 @@ public struct EvidenceLedger: Sendable {
         let order = entries.enumerated().filter(\.element.pinned) + entries.enumerated().reversed().filter { !$0.element.pinned }
         for (index, entry) in order {
             let header = "[\(index + 1)] \(entry.call) ->\n"
-            let full = header + entry.text
+            let rawText = stripLabels ? Self.withoutLabels(entry.text) : entry.text
+            let full = header + rawText
             if full.count <= remaining {
                 blocks.append((index, full)); remaining -= full.count + 2
                 continue
             }
-            let short = header + Self.digest(entry, keywords: keywords)
+            let rawShort = Self.digest(entry, keywords: keywords)
+            let short = header + (stripLabels ? Self.withoutLabels(rawShort) : rawShort)
             if short.count <= remaining {
                 blocks.append((index, short)); remaining -= short.count + 2
             } else {
@@ -86,5 +90,10 @@ public struct EvidenceLedger: Sendable {
         }.map(\.text).joined(separator: "\n\n")
         if dropped > 0 { text = "(\(dropped) earlier finding\(dropped == 1 ? "" : "s") left out for space)\n\n" + text }
         return text
+    }
+
+    static func withoutLabels(_ text: String) -> String {
+        text.replacingOccurrences(of: "  [definition]", with: "")
+            .replacingOccurrences(of: "  [test]", with: "")
     }
 }
