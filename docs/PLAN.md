@@ -2,7 +2,7 @@
 
 An ACP (Agent Client Protocol) agent backed by Apple's on-device model, so "Apple Intelligence" works as a free, offline agent provider in T3 Code and any other ACP client.
 
-Status: phase 1 built and verified on 2026-11-15 (unit tests, 22 end-to-end checks, eval 12 of 12 against 4 of 12 for the first import). Phases 2 and 3 are not started. Facts below were checked on 2026-11-15 against macOS 27.2 (M5 Pro), Swift 6.4, T3 Code (Beta) 0.1.9 and the ACP site.
+Status: phase 1 built and verified on 2026-11-15 (unit tests, 22 end-to-end checks, eval 12 of 12 against 4 of 12 for the first import). Per the 2026-12-09 direction, `apple-fm-acp` stays read-only (Phase 1); Phases 2 and 3 are skipped. Facts below were checked on 2026-11-15 against macOS 27.2 (M5 Pro), Swift 6.4, T3 Code (Beta) 0.1.9 and the ACP site.
 
 ## Rules that do not change
 
@@ -35,7 +35,7 @@ One Swift package, two targets, no dependencies.
 - `ACPCore` (no model, testable anywhere): JSON-RPC framing, `Workspace` path confinement and secret-file refusal, the file tools, the chunker, the evidence ledger and its budget.
 - `apple-fm-acp` (executable): stdio transport, ACP v1 methods, the agent loop, FoundationModels calls.
 
-It does not depend on FM/swift's `AppleFM` library: that client hides model error types behind one `generationFailed` case, and this agent has to tell overflow, refusal and unavailability apart. A path dependency would also make the repository impossible to build from GitHub alone.
+It does not depend on `apple-fm-swift`'s `AppleFM` library (`StoneHub/apple-fm-swift`, canonical checkout `~/Developer/GitRepos/apple-fm-swift`): that client hides model error types behind one `generationFailed` case, and this agent has to tell overflow, refusal and unavailability apart. A path dependency would also make the repository impossible to build from GitHub alone.
 
 ### The agent loop is in the harness, not in the model session
 
@@ -111,8 +111,8 @@ In the harness, not only in the prompt:
 
 - **Phase 0 (done):** research and this plan.
 - **Phase 1:** the read-only agent above; unit tests; an end-to-end script that drives the binary as a fake ACP client; an eval of about 12 questions on local repositories; install to `~/.local/bin/apple-fm-acp`; point T3's "Apple Intelligence" provider at it.
-- **Phase 2 (after phase 1 has been tried):** `edit_file` and `run_command`. Each call goes through `session/request_permission` (allow once / reject once) before it runs; the edit is shown as an ACP `diff`. No "always allow".
-- **Phase 3:** MCP tools (for example Tavily). Connect to the servers named in `session/new`, or to a small config file (`~/.config/apple-fm-acp/mcp.json`), since T3 passes only its own bridge. Expose at most three or four tools per turn (choose by the question), with a two-stage step: pick the tool, then fill that tool's arguments from its own schema (`DynamicGenerationSchema`). Every result goes through the 1,200-token cap or chunked extraction. **While any web or external-content tool is enabled the session is read-only: no edits, no commands**, because that content is untrusted and could carry instructions.
+- **Phase 2 (skipped per 2026-12-09 direction):** `edit_file` and `run_command`. Each call goes through `session/request_permission` (allow once / reject once) before it runs; the edit is shown as an ACP `diff`. No "always allow".
+- **Phase 3 (skipped per 2026-12-09 direction):** MCP tools (for example Tavily). Connect to the servers named in `session/new`, or to a small config file (`~/.config/apple-fm-acp/mcp.json`), since T3 passes only its own bridge. Expose at most three or four tools per turn (choose by the question), with a two-stage step: pick the tool, then fill that tool's arguments from its own schema (`DynamicGenerationSchema`). Every result goes through the 1,200-token cap or chunked extraction. **While any web or external-content tool is enabled the session is read-only: no edits, no commands**, because that content is untrusted and could carry instructions.
 
 ## Test plan
 
